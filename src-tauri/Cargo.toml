@@ -1,6 +1,6 @@
 [package]
 name = "workneat"
-version = "0.1.0"
+version = "0.1.1"
 description = "A macOS display-aware window layout manager"
 authors = ["WorkNeat"]
 edition = "2021"

@@ -47,7 +47,7 @@ import {
 import type { AppIconId } from "./types/layout";
 import type { DisplayDescriptor } from "./types/layout";
 
-const APP_VERSION = "0.1.0";
+const APP_VERSION = "0.1.1";
 
 function makeId(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
