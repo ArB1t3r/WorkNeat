@@ -19,6 +19,19 @@ function clampGrid(value: number | undefined): number {
   return Math.min(MAX_GRID, Math.max(MIN_GRID, rounded));
 }
 
+/**
+ * Backfills fields that older stored profiles predate so the rest of the app can
+ * rely on them. `displays` (the layout's own monitor arrangement) is seeded lazily
+ * from the runtime snapshot in App on load when it is still empty.
+ */
+function normalizeProfile(profile: WorkspaceProfile): WorkspaceProfile {
+  return {
+    ...profile,
+    hotkeyBinding: profile.hotkeyBinding ?? profile.hotkey,
+    displays: profile.displays ?? [],
+  };
+}
+
 interface AppConfigInput {
   profiles: WorkspaceProfile[];
   appIconId?: AppIconId;
@@ -46,7 +59,9 @@ export function createAppConfig({
 }: AppConfigInput): AppConfig {
   return {
     version: 1,
-    profiles: ensureUniqueProfileHotkeys(profiles.length > 0 ? profiles : [starterProfile]),
+    profiles: ensureUniqueProfileHotkeys(
+      (profiles.length > 0 ? profiles : [starterProfile]).map(normalizeProfile),
+    ),
     appIconId: iconIds.includes(appIconId) ? appIconId : DEFAULT_ICON_ID,
     hideDockWhenMinimized,
     snapToGrid,

@@ -168,6 +168,26 @@ body {
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent), var(--overlay-shadow);
 }
 
+/* A display the layout targets that isn't currently connected — still editable,
+   shown muted with a dashed edge so it reads as "offline / will be mapped". */
+.display-frame.offline {
+  border-style: dashed;
+  border-color: color-mix(in oklch, var(--border) 70%, transparent);
+  background:
+    repeating-linear-gradient(
+      135deg,
+      color-mix(in oklch, var(--surface) 70%, transparent),
+      color-mix(in oklch, var(--surface) 70%, transparent) 12px,
+      color-mix(in oklch, var(--muted) 8%, transparent) 12px,
+      color-mix(in oklch, var(--muted) 8%, transparent) 24px
+    );
+  opacity: 0.85;
+}
+
+.display-frame.offline.active {
+  border-style: solid;
+}
+
 .display-grid {
   position: absolute;
   inset: 0;

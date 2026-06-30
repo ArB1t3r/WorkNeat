@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { mockRuntime } from "./mockData";
 import type { PermissionStatus } from "../types/layout";
@@ -15,6 +16,22 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
     return await invoke<RuntimeSnapshot>("get_runtime_snapshot");
   } catch {
     return mockRuntime;
+  }
+}
+
+/**
+ * Invokes `onFocus` each time the main window regains focus. Returns a disposer
+ * that detaches the listener. Used to re-read the display set after the user
+ * connects or disconnects a monitor while WorkNeat was in the background.
+ */
+export async function watchWindowFocus(onFocus: () => void): Promise<() => void> {
+  try {
+    return await getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+      if (focused) onFocus();
+    });
+  } catch (error) {
+    console.warn("Unable to watch window focus", error);
+    return () => {};
   }
 }
 

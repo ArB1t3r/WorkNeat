@@ -41,6 +41,7 @@ export const starterProfile: WorkspaceProfile = {
   hotkey: "⌥⌘1",
   hotkeyBinding: "Alt+Command+Digit1",
   displaySetSignature: mockRuntime.displaySetSignature,
+  displays: mockRuntime.displays,
   updatedAt: new Date().toISOString(),
   appRules: [
     {

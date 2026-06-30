@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "@heroui/react";
+import { Button, toast } from "@heroui/react";
+import { MonitorOff } from "lucide-react";
 import type {
   AppConfig,
   AppRule,
@@ -31,6 +32,7 @@ import {
   requestAccessibilityPermission,
   saveAppConfig,
   setLaunchAtLogin as setLaunchAtLoginItem,
+  watchWindowFocus,
 } from "./lib/tauri";
 import { createAppConfig, loadLocalConfig, saveLocalConfig } from "./lib/storage";
 import { applyThemeMode, loadThemeMode, watchSystemAppearance } from "./lib/theme";
@@ -56,12 +58,21 @@ function errorMessage(error: unknown): string {
 }
 
 function configFingerprint(profiles: WorkspaceProfile[]) {
-  // Only the layout (profiles) drives the unsaved-changes indicator. App
-  // preferences persist immediately, so they must never mark the layout dirty.
-  return JSON.stringify(createAppConfig({ profiles }).profiles);
+  // Track only the meaningful layout (apps, windows, names, hotkeys) for the
+  // unsaved-changes indicator. App preferences persist immediately, and captured
+  // display geometry / timestamps are incidental — neither may mark it dirty.
+  return JSON.stringify(
+    profiles.map((profile) => ({
+      id: profile.id,
+      name: profile.name,
+      hotkey: profile.hotkey,
+      hotkeyBinding: profile.hotkeyBinding,
+      appRules: profile.appRules,
+    })),
+  );
 }
 
-function createProfile(displaySetSignature: string, profiles: WorkspaceProfile[]): WorkspaceProfile {
+function createProfile(runtime: RuntimeSnapshot, profiles: WorkspaceProfile[]): WorkspaceProfile {
   const hotkey = nextAvailableHotkey(profiles);
 
   return {
@@ -69,7 +80,10 @@ function createProfile(displaySetSignature: string, profiles: WorkspaceProfile[]
     name: "New Layout",
     hotkey: hotkey.hotkey,
     hotkeyBinding: hotkey.hotkeyBinding,
-    displaySetSignature,
+    displaySetSignature: runtime.displaySetSignature,
+    // Snapshot whatever monitors are connected now so this layout owns — and stays
+    // editable against — its own display arrangement.
+    displays: cloneDisplays(runtime.displays),
     updatedAt: new Date().toISOString(),
     appRules: [],
   };
@@ -242,71 +256,96 @@ function mirrorTrackedApps(
   };
 }
 
-function resolveDisplayId(
-  previousDisplayId: string,
-  displays: DisplayDescriptor[],
-  fallbackIndex: number,
-) {
-  if (displays.some((display) => display.identity.id === previousDisplayId)) {
-    return previousDisplayId;
-  }
-
-  const normalized = previousDisplayId.toLowerCase();
-  const directionalMatch = ["left", "right", "top", "bottom", "middle"].find((token) =>
-    normalized.includes(token),
-  );
-  if (directionalMatch) {
-    const display = displays.find(
-      (item) =>
-        item.identity.id.includes(directionalMatch) ||
-        item.identity.name.toLowerCase().includes(directionalMatch),
-    );
-    if (display) return display.identity.id;
-  }
-
-  if (displays.length === 2) {
-    const leftDisplay = displays.find((display) => display.identity.id.includes("left"));
-    const rightDisplay = displays.find((display) => display.identity.id.includes("right"));
-    const legacyNumber = normalized.match(/(?:^|[-\\s])([12])(?:[-\\s]|$)/)?.[1];
-
-    if (legacyNumber === "2" && leftDisplay) return leftDisplay.identity.id;
-    if (legacyNumber === "1" && rightDisplay) return rightDisplay.identity.id;
-  }
-
-  return displays[fallbackIndex % displays.length]?.identity.id ?? displays[0]?.identity.id ?? "";
+function cloneDisplays(displays: DisplayDescriptor[]): DisplayDescriptor[] {
+  return displays.map((display) => ({
+    identity: { ...display.identity },
+    frame: { ...display.frame },
+    nativeFrame: { ...display.nativeFrame },
+    scaleFactor: display.scaleFactor,
+  }));
 }
 
-function reconcileProfileDisplays(
+function distinctPlacementDisplayIds(profile: WorkspaceProfile): string[] {
+  const ids: string[] = [];
+  for (const rule of profile.appRules) {
+    for (const placement of rule.placements) {
+      if (placement.displayId && !ids.includes(placement.displayId)) ids.push(placement.displayId);
+    }
+  }
+  return ids;
+}
+
+function displayNameFromId(displayId: string, index: number): string {
+  const token = displayId.toLowerCase();
+  if (token.includes("builtin") || token.includes("built-in") || token.includes("retina")) {
+    return "Built-in Display";
+  }
+  if (token.includes("left")) return "Display (Left)";
+  if (token.includes("right")) return "Display (Right)";
+  if (token.includes("top")) return "Display (Top)";
+  if (token.includes("bottom")) return "Display (Bottom)";
+  return `Display ${index + 1}`;
+}
+
+const PLACEHOLDER_DISPLAY = { width: 1512, height: 982 };
+
+/**
+ * Reconstructs a display arrangement for a legacy layout that predates per-profile
+ * displays. When the referenced monitors are all connected their real geometry is
+ * captured; otherwise an editable side-by-side placeholder set is built so the
+ * layout can still be arranged while its monitors are unplugged.
+ */
+function synthesizeProfileDisplays(
+  profile: WorkspaceProfile,
+  runtime: RuntimeSnapshot,
+): DisplayDescriptor[] {
+  const ids = distinctPlacementDisplayIds(profile);
+  if (ids.length === 0) return cloneDisplays(runtime.displays);
+
+  const liveById = new Map(runtime.displays.map((display) => [display.identity.id, display]));
+  if (ids.every((id) => liveById.has(id))) {
+    return ids.map((id) => cloneDisplays([liveById.get(id)!])[0]);
+  }
+
+  const { width, height } = PLACEHOLDER_DISPLAY;
+  return ids.map((id, index) => {
+    const live = liveById.get(id);
+    return {
+      identity: {
+        id,
+        name: live?.identity.name ?? displayNameFromId(id, index),
+        vendorId: live?.identity.vendorId,
+        productId: live?.identity.productId,
+        isBuiltIn: live?.identity.isBuiltIn ?? index === 0,
+      },
+      frame: { x: index * width, y: 0, width, height },
+      nativeFrame: { x: index * width * 2, y: 0, width: width * 2, height: height * 2 },
+      scaleFactor: live?.scaleFactor ?? 2,
+    };
+  });
+}
+
+/**
+ * Ensures a loaded profile carries its own display arrangement: seeds empty/legacy
+ * profiles from a reconstructed set, and heals stored geometry for displays that
+ * are connected right now. Offline displays keep their last-captured geometry so
+ * the layout stays editable. Never rewrites placement display ids.
+ */
+function hydrateProfileDisplays(
   profile: WorkspaceProfile,
   runtime: RuntimeSnapshot,
 ): WorkspaceProfile {
-  const displayIds = runtime.displays.map((display) => display.identity.id);
-  if (displayIds.length === 0) return profile;
+  if (!profile.displays || profile.displays.length === 0) {
+    return { ...profile, displays: synthesizeProfileDisplays(profile, runtime) };
+  }
 
-  let changed = profile.displaySetSignature !== runtime.displaySetSignature;
+  const liveById = new Map(runtime.displays.map((display) => [display.identity.id, display]));
+  const displays = profile.displays.map((display) => {
+    const live = liveById.get(display.identity.id);
+    return live ? cloneDisplays([live])[0] : display;
+  });
 
-  const appRules = profile.appRules.map((rule) => ({
-    ...rule,
-    placements: rule.placements.map((placement, index) => {
-      const displayId = resolveDisplayId(placement.displayId, runtime.displays, index);
-      if (placement.displayId === displayId) return placement;
-
-      changed = true;
-      return {
-        ...placement,
-        displayId,
-      };
-    }),
-  }));
-
-  if (!changed) return profile;
-
-  return {
-    ...profile,
-    displaySetSignature: runtime.displaySetSignature,
-    updatedAt: new Date().toISOString(),
-    appRules,
-  };
+  return { ...profile, displays };
 }
 
 export default function App() {
@@ -354,17 +393,40 @@ export default function App() {
   );
   const currentConfigFingerprint = useMemo(() => configFingerprint(profiles), [profiles]);
   const hasUnsavedChanges = currentConfigFingerprint !== savedConfigFingerprint;
-  const activeDisplay = runtime.displays.find((display) => display.identity.id === activeDisplayId);
+  // The editor renders the *layout's own* display arrangement (falling back to the
+  // live set for a layout that has none yet), so a layout stays editable even when
+  // its monitors are unplugged.
+  const editorDisplays = useMemo(
+    () => (activeProfile?.displays?.length ? activeProfile.displays : runtime.displays),
+    [activeProfile, runtime.displays],
+  );
+  const connectedDisplayIds = useMemo(
+    () => new Set(runtime.displays.map((display) => display.identity.id)),
+    [runtime.displays],
+  );
+  const offlineDisplayCount = useMemo(
+    () => editorDisplays.filter((display) => !connectedDisplayIds.has(display.identity.id)).length,
+    [editorDisplays, connectedDisplayIds],
+  );
+  const connectedNotInProfileCount = useMemo(
+    () =>
+      runtime.displays.filter(
+        (display) => !editorDisplays.some((item) => item.identity.id === display.identity.id),
+      ).length,
+    [runtime.displays, editorDisplays],
+  );
+  const displaySetupMatchesConnected = offlineDisplayCount === 0 && connectedNotInProfileCount === 0;
+  const activeDisplay = editorDisplays.find((display) => display.identity.id === activeDisplayId);
   const activeDisplayName = activeDisplay?.identity.name ?? "display";
 
   useEffect(() => {
     let cancelled = false;
 
     (async () => {
-      // Fetch everything up front so the persisted layout can be reconciled
-      // against the *current* display snapshot — not a stale closure — before it
-      // is stored. This avoids a startup race where restored placements keep
-      // display ids that no longer exist after the monitor set changed.
+      // Fetch everything up front so each loaded layout can be hydrated against
+      // the *current* display snapshot — not a stale closure — before it is stored:
+      // legacy layouts get their own display set seeded, and connected monitors'
+      // geometry is healed, without ever rewriting placement display ids.
       const [snapshot, sources, launchEnabled, config] = await Promise.all([
         getRuntimeSnapshot(),
         listWindowSources(),
@@ -385,8 +447,10 @@ export default function App() {
         hideDockWhenMinimized: config.hideDockWhenMinimized,
         snapToGrid: config.snapToGrid,
       });
+      // Give every layout its own display arrangement (seeding legacy layouts and
+      // healing geometry for connected monitors) without rewriting placements.
       const nextProfiles = hydratedConfig.profiles.map((profile) =>
-        reconcileProfileDisplays(profile, snapshot),
+        hydrateProfileDisplays(profile, snapshot),
       );
       setProfiles(nextProfiles);
       savedProfilesRef.current = nextProfiles;
@@ -397,20 +461,20 @@ export default function App() {
       setGridRows(config.gridRows);
       setSuppressMoveWarnings(config.suppressMoveWarnings);
       setIcloudSync(config.icloudSync);
-      // Fingerprint the reconciled profiles so a display-driven correction does
-      // not surface as phantom unsaved changes.
       setSavedConfigFingerprint(configFingerprint(nextProfiles));
       setActiveProfileId((current) =>
         nextProfiles.some((profile) => profile.id === current)
           ? current
           : (nextProfiles[0]?.id ?? ""),
       );
-      const nextPlacement = nextProfiles[0]?.appRules[0]?.placements[0] ?? null;
+      const firstProfile = nextProfiles[0] ?? null;
+      const nextPlacement = firstProfile?.appRules[0]?.placements[0] ?? null;
       setSelectedPlacementId(nextPlacement?.id ?? null);
       setActiveDisplayId(
-        nextPlacement && snapshot.displays.some((d) => d.identity.id === nextPlacement.displayId)
-          ? nextPlacement.displayId
-          : (snapshot.displays[0]?.identity.id ?? ""),
+        nextPlacement?.displayId ??
+          firstProfile?.displays[0]?.identity.id ??
+          snapshot.displays[0]?.identity.id ??
+          "",
       );
     })();
 
@@ -440,18 +504,29 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  // Re-read the live display set whenever WorkNeat regains focus, so the "displays
+  // connected" status, offline badges, and new-layout capture stay accurate after
+  // the user plugs or unplugs a monitor while the app was in the background. This
+  // refreshes the runtime snapshot only — it never rewrites a layout's own displays.
   useEffect(() => {
-    if (runtime.displays.length === 0) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
 
-    setProfiles((current) =>
-      current.map((profile) => reconcileProfileDisplays(profile, runtime)),
-    );
-    setActiveDisplayId((current) =>
-      runtime.displays.some((display) => display.identity.id === current)
-        ? current
-        : (runtime.displays[0]?.identity.id ?? ""),
-    );
-  }, [runtime]);
+    watchWindowFocus(() => {
+      void refreshRuntime();
+    }).then((dispose) => {
+      if (cancelled) {
+        dispose();
+        return;
+      }
+      unlisten = dispose;
+    });
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     // Hand the profiles to the Rust backend, which both registers the OS-level
@@ -534,7 +609,8 @@ export default function App() {
 
   /** Replaces all in-memory layout + preference state from a loaded config. */
   function adoptConfig(config: AppConfig) {
-    setProfiles(config.profiles);
+    const nextProfiles = config.profiles.map((profile) => hydrateProfileDisplays(profile, runtime));
+    setProfiles(nextProfiles);
     setAppIconId(config.appIconId);
     setHideDockWhenMinimized(config.hideDockWhenMinimized);
     setSnapToGrid(config.snapToGrid);
@@ -543,14 +619,19 @@ export default function App() {
     setSuppressMoveWarnings(config.suppressMoveWarnings);
     applyThemeMode({ mode: config.theme });
     setTheme(config.theme);
-    savedProfilesRef.current = config.profiles;
-    setSavedConfigFingerprint(configFingerprint(config.profiles));
+    savedProfilesRef.current = nextProfiles;
+    setSavedConfigFingerprint(configFingerprint(nextProfiles));
 
-    const firstProfile = config.profiles[0] ?? null;
+    const firstProfile = nextProfiles[0] ?? null;
     const firstPlacement = firstProfile?.appRules[0]?.placements[0] ?? null;
     setActiveProfileId(firstProfile?.id ?? "");
     setSelectedPlacementId(firstPlacement?.id ?? null);
-    setActiveDisplayId(firstPlacement?.displayId ?? runtime.displays[0]?.identity.id ?? "");
+    setActiveDisplayId(
+      firstPlacement?.displayId ??
+        firstProfile?.displays[0]?.identity.id ??
+        runtime.displays[0]?.identity.id ??
+        "",
+    );
   }
 
   function handleAppIconChange(nextIconId: AppIconId) {
@@ -602,7 +683,12 @@ export default function App() {
       const nextPlacement = nextProfile?.appRules[0]?.placements[0] ?? null;
       setActiveProfileId(nextProfile?.id ?? "");
       setSelectedPlacementId(nextPlacement?.id ?? null);
-      setActiveDisplayId(nextPlacement?.displayId ?? runtime.displays[0]?.identity.id ?? "");
+      setActiveDisplayId(
+        nextPlacement?.displayId ??
+          nextProfile?.displays[0]?.identity.id ??
+          runtime.displays[0]?.identity.id ??
+          "",
+      );
     }
 
     notify("Layout deleted.");
@@ -685,8 +771,12 @@ export default function App() {
         icloudSync,
       });
 
-      setProfiles(imported.profiles);
-      savedProfilesRef.current = imported.profiles;
+      const importedProfiles = imported.profiles.map((profile) =>
+        hydrateProfileDisplays(profile, runtime),
+      );
+      const hydratedImport = { ...imported, profiles: importedProfiles };
+      setProfiles(importedProfiles);
+      savedProfilesRef.current = importedProfiles;
       setAppIconId(imported.appIconId);
       setHideDockWhenMinimized(imported.hideDockWhenMinimized);
       setSnapToGrid(imported.snapToGrid);
@@ -696,16 +786,21 @@ export default function App() {
       applyThemeMode({ mode: imported.theme });
       setTheme(imported.theme);
 
-      const firstProfile = imported.profiles[0] ?? null;
+      const firstProfile = importedProfiles[0] ?? null;
       const firstPlacement = firstProfile?.appRules[0]?.placements[0] ?? null;
       setActiveProfileId(firstProfile?.id ?? "");
       setSelectedPlacementId(firstPlacement?.id ?? null);
-      setActiveDisplayId(firstPlacement?.displayId ?? runtime.displays[0]?.identity.id ?? "");
+      setActiveDisplayId(
+        firstPlacement?.displayId ??
+          firstProfile?.displays[0]?.identity.id ??
+          runtime.displays[0]?.identity.id ??
+          "",
+      );
 
-      saveLocalConfig(imported);
-      await saveAppConfig(imported);
-      setSavedConfigFingerprint(configFingerprint(imported.profiles));
-      notify(`Imported ${imported.profiles.length} layouts.`);
+      saveLocalConfig(hydratedImport);
+      await saveAppConfig(hydratedImport);
+      setSavedConfigFingerprint(configFingerprint(importedProfiles));
+      notify(`Imported ${importedProfiles.length} layouts.`);
     } catch (error) {
       toast.danger(`Import failed: ${errorMessage(error)}`);
     }
@@ -758,6 +853,46 @@ export default function App() {
     notify("Updated front-to-back layer order.");
   }
 
+  /**
+   * Retargets the active layout to exactly the monitors connected right now:
+   * captures their geometry as the layout's display set, and moves any placement
+   * that referenced a now-absent display onto the primary connected display so
+   * nothing is lost. Lets the user deliberately adapt a layout to a new physical
+   * setup instead of it changing silently.
+   */
+  function handleSyncProfileDisplays() {
+    if (runtime.displays.length === 0) {
+      notify("No displays are connected to match.");
+      return;
+    }
+
+    const nextDisplays = cloneDisplays(runtime.displays);
+    const validIds = new Set(nextDisplays.map((display) => display.identity.id));
+    const primaryId = nextDisplays[0].identity.id;
+    const nextProfile: WorkspaceProfile = {
+      ...activeProfile,
+      displaySetSignature: runtime.displaySetSignature,
+      displays: nextDisplays,
+      updatedAt: new Date().toISOString(),
+      appRules: activeProfile.appRules.map((rule) => ({
+        ...rule,
+        placements: rule.placements.map((placement) =>
+          validIds.has(placement.displayId) ? placement : { ...placement, displayId: primaryId },
+        ),
+      })),
+    };
+
+    const nextProfiles = profiles.map((profile) =>
+      profile.id === nextProfile.id ? nextProfile : profile,
+    );
+    setProfiles(nextProfiles);
+    savedProfilesRef.current = nextProfiles;
+    setSavedConfigFingerprint(configFingerprint(nextProfiles));
+    setActiveDisplayId(primaryId);
+    void persistConfig();
+    notify("Layout matched to the connected displays.");
+  }
+
   function handleMovePlacementToDisplay(placementId: string, displayId: string) {
     const nextProfile: WorkspaceProfile = {
       ...activeProfile,
@@ -775,7 +910,11 @@ export default function App() {
   }
 
   function handleAddAppSource(source: AppSource) {
-    const fallbackDisplayId = runtime.displays[0]?.identity.id ?? "";
+    const fallbackDisplayId =
+      activeDisplayId ||
+      activeProfile.displays[0]?.identity.id ||
+      runtime.displays[0]?.identity.id ||
+      "";
     const existingRule = activeProfile.appRules.find(
       (rule) => rule.bundleIdentifier === source.bundleIdentifier,
     );
@@ -905,6 +1044,11 @@ export default function App() {
       return;
     }
 
+    if (!displaySetupMatchesConnected) {
+      notify("Connect this layout's displays to mirror their current window positions.");
+      return;
+    }
+
     if (activeProfile.appRules.length === 0) {
       notify("Add apps to this layout before mirroring.");
       return;
@@ -998,14 +1142,19 @@ export default function App() {
           const nextPlacement = nextProfile?.appRules[0]?.placements[0] ?? null;
           setActiveProfileId(profileId);
           setSelectedPlacementId(nextPlacement?.id ?? null);
-          setActiveDisplayId(nextPlacement?.displayId ?? runtime.displays[0]?.identity.id ?? "");
+          setActiveDisplayId(
+            nextPlacement?.displayId ??
+              nextProfile?.displays[0]?.identity.id ??
+              runtime.displays[0]?.identity.id ??
+              "",
+          );
         }}
         onCreateProfile={() => {
-          const nextProfile = createProfile(runtime.displaySetSignature, profiles);
+          const nextProfile = createProfile(runtime, profiles);
           setProfiles((current) => [nextProfile, ...current]);
           setActiveProfileId(nextProfile.id);
           setSelectedPlacementId(null);
-          setActiveDisplayId(runtime.displays[0]?.identity.id ?? "");
+          setActiveDisplayId(nextProfile.displays[0]?.identity.id ?? "");
         }}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onDeleteProfile={handleDeleteProfile}
@@ -1037,10 +1186,20 @@ export default function App() {
           statusMessage={null}
         />
 
+        {!displaySetupMatchesConnected ? (
+          <DisplaySetupBanner
+            offlineCount={offlineDisplayCount}
+            extraConnected={connectedNotInProfileCount}
+            canMatch={runtime.displays.length > 0}
+            onMatch={handleSyncProfileDisplays}
+          />
+        ) : null}
+
         <div className="workspace-body">
           <DisplayCanvas
             profile={activeProfile}
-            displays={runtime.displays}
+            displays={editorDisplays}
+            connectedDisplayIds={connectedDisplayIds}
             selectedPlacementId={selectedPlacementId}
             activeDisplayId={activeDisplayId}
             snapToGrid={snapToGrid}
@@ -1052,7 +1211,7 @@ export default function App() {
           />
           <Inspector
             profile={activeProfile}
-            displays={runtime.displays}
+            displays={editorDisplays}
             selectedPlacementId={selectedPlacementId}
             onUpdateAppRule={handleUpdateRule}
             onUpdatePlacement={handleUpdatePlacement}
@@ -1102,6 +1261,44 @@ export default function App() {
       {moveWarningApps ? (
         <MoveWarningDialog apps={moveWarningApps} onDismiss={handleMoveWarningDismiss} />
       ) : null}
+    </div>
+  );
+}
+
+interface DisplaySetupBannerProps {
+  offlineCount: number;
+  extraConnected: number;
+  canMatch: boolean;
+  onMatch: () => void;
+}
+
+/**
+ * Surfaces when the active layout's display arrangement differs from what is
+ * connected — either it targets monitors that are unplugged, or new monitors are
+ * connected that the layout doesn't cover — and offers to retarget it.
+ */
+function DisplaySetupBanner({
+  offlineCount,
+  extraConnected,
+  canMatch,
+  onMatch,
+}: DisplaySetupBannerProps) {
+  const message =
+    offlineCount > 0
+      ? `Editing a display setup with ${offlineCount} display${
+          offlineCount === 1 ? "" : "s"
+        } not connected — windows map to connected displays when applied.`
+      : `${extraConnected} connected display${
+          extraConnected === 1 ? " isn't" : "s aren't"
+        } part of this layout.`;
+
+  return (
+    <div className="mx-4 mt-3 flex items-center gap-3 rounded-xl border border-field-border bg-warning-soft px-3.5 py-2.5 text-sm text-warning">
+      <MonitorOff size={16} className="shrink-0" />
+      <span className="min-w-0 flex-1">{message}</span>
+      <Button size="sm" variant="secondary" isDisabled={!canMatch} onPress={onMatch}>
+        Match connected displays
+      </Button>
     </div>
   );
 }

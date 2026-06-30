@@ -73,6 +73,12 @@ export interface WorkspaceProfile {
   hotkey: string;
   hotkeyBinding: string;
   displaySetSignature: string;
+  /**
+   * The display arrangement this layout was built for. Owning the displays per
+   * profile lets a layout stay editable even when its monitors are unplugged —
+   * the editor renders this set, not whatever happens to be connected now.
+   */
+  displays: DisplayDescriptor[];
   appRules: AppRule[];
   updatedAt: string;
 }

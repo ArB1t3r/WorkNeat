@@ -110,7 +110,7 @@ fn default_grid() -> u32 {
     12
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DisplayDescriptor {
     identity: DisplayIdentity,
@@ -119,18 +119,22 @@ struct DisplayDescriptor {
     scale_factor: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DisplayIdentity {
     id: String,
     name: String,
+    #[serde(default)]
     vendor_id: Option<u32>,
+    #[serde(default)]
     product_id: Option<u32>,
+    #[serde(default)]
     serial_number: Option<u32>,
+    #[serde(default)]
     is_built_in: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct DisplayFrame {
     x: f64,
     y: f64,
@@ -179,6 +183,8 @@ struct WorkspaceProfile {
     hotkey: String,
     hotkey_binding: String,
     display_set_signature: String,
+    #[serde(default)]
+    displays: Vec<DisplayDescriptor>,
     app_rules: Vec<AppRule>,
     updated_at: String,
 }
@@ -671,6 +677,7 @@ fn capture_current_layout(app: AppHandle) -> Result<Option<WorkspaceProfile>, St
         hotkey: "⌥⌘1".to_string(),
         hotkey_binding: "Alt+Command+Digit1".to_string(),
         display_set_signature: display_set_signature(&displays),
+        displays,
         app_rules,
         updated_at: now_seconds().to_string(),
     }))

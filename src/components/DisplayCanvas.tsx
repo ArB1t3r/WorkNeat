@@ -16,6 +16,7 @@ import type {
 interface DisplayCanvasProps {
   profile: WorkspaceProfile;
   displays: DisplayDescriptor[];
+  connectedDisplayIds: Set<string>;
   selectedPlacementId: string | null;
   activeDisplayId: string;
   snapToGrid: boolean;
@@ -97,6 +98,7 @@ function findRule(profile: WorkspaceProfile, placement: WindowPlacement): AppRul
 export function DisplayCanvas({
   profile,
   displays,
+  connectedDisplayIds,
   selectedPlacementId,
   activeDisplayId,
   snapToGrid,
@@ -107,8 +109,20 @@ export function DisplayCanvas({
   onUpdatePlacement,
 }: DisplayCanvasProps) {
   const [draggingDisplayId, setDraggingDisplayId] = useState<string | null>(null);
-  const displayScale = getDisplayScale(displays);
   const placements = profile.appRules.flatMap((rule) => rule.placements);
+
+  if (displays.length === 0) {
+    return (
+      <main className="canvas-shell">
+        <div className="grid h-full place-items-center px-6 text-center text-sm text-muted">
+          No displays to arrange. Connect a monitor or create a new layout to capture the
+          current setup.
+        </div>
+      </main>
+    );
+  }
+
+  const displayScale = getDisplayScale(displays);
 
   function updateByPointer(
     event: ReactPointerEvent,
@@ -193,12 +207,13 @@ export function DisplayCanvas({
           );
           const isActive = activeDisplayId === display.identity.id;
           const isDragging = draggingDisplayId === display.identity.id;
+          const isOffline = !connectedDisplayIds.has(display.identity.id);
 
           return (
             <section
               className={`display-frame ${isActive ? "active" : ""} ${
                 isDragging ? "dragging" : ""
-              }`}
+              } ${isOffline ? "offline" : ""}`}
               key={display.identity.id}
               aria-label={`Activate ${display.identity.name}`}
               onPointerDown={() => onActivateDisplay(display.identity.id)}
@@ -223,7 +238,7 @@ export function DisplayCanvas({
               <div className="display-label">
                 <strong>{display.identity.name}</strong>
                 <span>
-                  {display.nativeFrame.width} × {display.nativeFrame.height}
+                  {isOffline ? "Offline" : `${display.nativeFrame.width} × ${display.nativeFrame.height}`}
                 </span>
               </div>
 
