@@ -16,6 +16,11 @@
   <img alt="Rust" src="https://img.shields.io/badge/Rust-backend-DEA584?logo=rust&logoColor=white" />
 </p>
 
+<p align="center">
+  <a href="https://github.com/ArB1t3r/WorkNeat/releases/latest"><b>Download for Mac · 下载最新版</b></a> ·
+  <a href="CHANGELOG.md">Changelog · 更新日志</a>
+</p>
+
 <p align="center"><a href="#english">English</a> · <a href="#中文">简体中文</a></p>
 
 ---
@@ -45,19 +50,18 @@ It's an open, lightweight take on the idea behind tools like **Moom, Stay, and W
 
 ## Screenshots
 
-<!-- Add fresh screenshots to docs/screenshots/ and reference them here, e.g.: -->
-<!-- <p align="center"><img src="docs/screenshots/editor.png" width="900" alt="WorkNeat layout editor" /></p> -->
-
-_Coming soon._
+![WorkNeat with two saved layouts and an external display split between Arc and Cursor](docs/screenshots/editor.png)
 
 ## Install
 
 1. Download `WorkNeat_x.y.z_aarch64.dmg` from the [**Releases**](https://github.com/ArB1t3r/WorkNeat/releases) page.
 2. Open the DMG and drag **WorkNeat** to **Applications**.
-3. Builds aren't notarized yet, so on first launch use **right‑click → Open** (or `xattr -dr com.apple.quarantine /Applications/WorkNeat.app`).
+3. This build is not Apple-notarized. If macOS blocks the first launch, review the app in **System Settings → Privacy & Security** and use **Open Anyway** only if you trust the download.
 4. Grant **Accessibility** access when prompted (required to move other apps' windows).
 
 Requires **macOS 14+** on Apple Silicon.
+
+**Updating** — WorkNeat 0.2.1 and later check GitHub on startup and every 24 hours while running. Save edits and choose **Install & Restart** to install a verified update. For a manual check, use **Settings → General → Check for Updates**. macOS may ask you to re-enable Accessibility after an upgrade.
 
 ## How it works
 
@@ -105,8 +109,11 @@ Updates ship via **GitHub Releases** + the Tauri updater. `.github/workflows/rel
 One‑time repo **Secrets** (Settings → Secrets and variables → Actions): `HEROUI_AUTH_TOKEN`, `TAURI_SIGNING_PRIVATE_KEY` (contents of `~/.tauri/workneat-updater.key`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
 ```sh
-# bump "version" in src-tauri/tauri.conf.json (and package.json), then:
-git tag v0.1.1 && git push origin v0.1.1   # CI builds → review the draft → Publish
+# Bump package.json, Cargo.toml, both lockfiles and tauri.conf.json.
+# Add the matching CHANGELOG.md section before creating the tag.
+tag="v$(node -p "require('./package.json').version")"
+scripts/release-notes.sh "$tag"
+git tag "$tag" && git push origin "$tag"
 ```
 
 > The repo must be **public** for the updater's `releases/latest/download` URL to resolve. Source contains no secrets; cloning to build still requires your own HeroUI Pro token.
@@ -117,7 +124,7 @@ git tag v0.1.1 && git push origin v0.1.1   # CI builds → review the draft → 
 
 ## Permissions & privacy
 
-WorkNeat needs **Accessibility** access to inspect and move other apps' windows, and uses Apple Events (System Events) as a fallback. Everything stays **on your Mac** — no accounts, no telemetry. Optional iCloud sync stores layouts in your own iCloud Drive.
+WorkNeat needs **Accessibility** access to inspect and move other apps' windows, and uses Apple Events (System Events) as a fallback. Layout data stays on your Mac by default. Update checks contact GitHub without sending layout data. Optional iCloud sync stores layouts in your own iCloud Drive.
 
 ## License
 
@@ -152,10 +159,12 @@ WorkNeat needs **Accessibility** access to inspect and move other apps' windows,
 
 1. 从 [**Releases**](https://github.com/ArB1t3r/WorkNeat/releases) 下载 `WorkNeat_x.y.z_aarch64.dmg`。
 2. 打开 DMG，把 **WorkNeat** 拖进「应用程序」。
-3. 当前未做 Apple 公证，首次打开请 **右键 → 打开**（或 `xattr -dr com.apple.quarantine /Applications/WorkNeat.app`）。
+3. 当前版本尚未通过 Apple 公证。如果首次启动被拦截，请在「系统设置 → 隐私与安全性」中核对应用，确认信任下载来源后选择「仍要打开」。
 4. 按提示授予 **辅助功能** 权限（移动其它 App 窗口所必需）。
 
 需 **macOS 14+**（Apple Silicon）。
+
+**应用内更新** — 从 0.2.1 起，启动时和持续运行期间每 24 小时自动检查 GitHub。保存布局后点击 **Install & Restart** 即可下载、验签、安装并重启。也可以在 **Settings → General → Check for Updates** 手动检查。升级后 macOS 可能要求重新授予辅助功能权限。
 
 ## 使用方式
 
@@ -189,7 +198,7 @@ npm run tauri build
 
 ## 发布与自动更新
 
-通过 **GitHub Releases** + Tauri updater 分发更新。推送 `v*` tag 即由 `.github/workflows/release.yml` 自动构建、签名并发布**草稿** Release（DMG、更新工件、`latest.json`）。需先在仓库 Secrets 配置 `HEROUI_AUTH_TOKEN`、`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，然后 `git tag v0.1.1 && git push origin v0.1.1`，CI 完成后到 Releases 点 Publish。
+通过 **GitHub Releases** + Tauri updater 分发更新。推送 `v*` tag 即由 `.github/workflows/release.yml` 自动构建、签名并发布**草稿** Release（DMG、更新工件、`latest.json`）。需先在仓库 Secrets 配置 `HEROUI_AUTH_TOKEN`、`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，更新版本号和 CHANGELOG.md 后推送对应的版本标签，CI 完成后到 Releases 点 Publish。
 
 ## 技术栈
 
@@ -197,4 +206,4 @@ Tauri 2（Rust 后端）· React 19 · HeroUI Pro v3 · Tailwind CSS v4 · Vite�
 
 ## 权限与隐私
 
-需要 **辅助功能** 权限来检查/移动其它 App 窗口，并用 Apple Events 兜底。所有数据 **只在本机**，无账号、无遥测；iCloud 同步仅存到你自己的 iCloud Drive。
+需要 **辅助功能** 权限来检查/移动其它 App 窗口，并用 Apple Events 兜底。布局默认保存在本机。检查更新会连接 GitHub，不会发送布局数据。启用 iCloud 后，布局也会保存到你的 iCloud Drive。

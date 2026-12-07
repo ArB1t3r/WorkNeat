@@ -145,7 +145,7 @@ export function SettingsSheet({
                         </div>
                       </Section>
 
-                      <Section title="Updates" description="Keep WorkNeat up to date.">
+                      <Section title="Updates" description="WorkNeat checks on startup and every 24 hours. You choose when to install and restart.">
                         <Button variant="secondary" onPress={onCheckForUpdates}>
                           <RefreshCw size={15} />
                           Check for Updates

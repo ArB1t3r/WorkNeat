@@ -45,7 +45,9 @@ import {
   loadThemeMode,
   watchSystemAppearance,
 } from "./lib/theme";
-import { checkForUpdate } from "./lib/updater";
+import { useUpdater } from "./lib/updater";
+import { UpdateDialog } from "./components/UpdateDialog";
+import { version as APP_VERSION } from "../package.json";
 import { mockRuntime } from "./lib/mockData";
 import {
   ensureUniqueProfileHotkeys,
@@ -55,8 +57,6 @@ import {
 } from "./lib/hotkeys";
 import type { AppIconId } from "./types/layout";
 import type { DisplayDescriptor } from "./types/layout";
-
-const APP_VERSION = "0.2.0";
 
 function makeId(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -1038,33 +1038,6 @@ export default function App() {
     }
   }
 
-  async function handleCheckForUpdates() {
-    try {
-      const result = await checkForUpdate();
-      if (!result.available) {
-        notify("You're on the latest version.");
-        return;
-      }
-
-      toast(`Update ${result.version} available`, {
-        description: "Download and install now?",
-        timeout: 0,
-        actionProps: {
-          children: "Install & Restart",
-          onPress: async () => {
-            try {
-              await result.install();
-            } catch (error) {
-              toast.danger(`Update install failed: ${errorMessage(error)}`);
-            }
-          },
-        },
-      });
-    } catch (error) {
-      toast.danger(`Update check failed: ${errorMessage(error)}`);
-    }
-  }
-
   async function handleSaveLayout() {
     savedProfilesRef.current = profiles;
     await persistConfig();
@@ -1363,6 +1336,11 @@ export default function App() {
     );
   }
 
+  const updater = useUpdater(loaded);
+  const updateDialog = !isSettingsOpen && updater.status && (
+    <UpdateDialog updater={updater} hasUnsavedChanges={hasUnsavedChanges} />
+  );
+
   if (loadError) {
     return <main className="grid h-screen place-content-center gap-4">
       Could not read the current desktop.
@@ -1373,6 +1351,8 @@ export default function App() {
 
   if (runtime.accessibility === "missing") {
     return (
+      <>
+      {updateDialog}
       <PermissionGate
         runtime={runtime}
         onDragToGrant={handleDragToGrant}
@@ -1384,6 +1364,7 @@ export default function App() {
         }}
         onRefresh={refreshRuntime}
       />
+      </>
     );
   }
 
@@ -1511,12 +1492,16 @@ export default function App() {
         onIcloudSyncChange={handleIcloudSyncChange}
         onImportLayouts={handleImportLayouts}
         onExportLayouts={handleExportLayouts}
-        onCheckForUpdates={handleCheckForUpdates}
+        onCheckForUpdates={() => {
+          setIsSettingsOpen(false);
+          updater.checkNow();
+        }}
         onMinimizeApp={handleMinimizeApp}
         onOpenAccessibilitySettings={openAccessibilitySettings}
         onRecheckAccessibility={refreshRuntime}
       />
 
+      {updateDialog}
       {moveWarningApps ? (
         <MoveWarningDialog
           apps={moveWarningApps}

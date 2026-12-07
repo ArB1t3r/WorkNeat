@@ -5330,7 +5330,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "workneat"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "core-foundation",
  "core-graphics 0.25.0",

@@ -6,8 +6,27 @@ on:
       - "v*"
 
 jobs:
+  # Publishing an already assembled release can itself create the tag.
+  # Leave its verified files untouched.
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.lookup.outputs.build }}
+    steps:
+      - id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
-    runs-on: macos-14
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: macos-15
     permissions:
       contents: write
     steps:
@@ -15,7 +34,17 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+
+      - name: Prepare bilingual release notes
+        id: notes
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          {
+            echo 'body<<WORKNEAT_RELEASE_BODY'
+            cat "$RUNNER_TEMP/notes.md"
+            echo 'WORKNEAT_RELEASE_BODY'
+          } >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -40,6 +69,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: WorkNeat ${{ github.ref_name }}
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
