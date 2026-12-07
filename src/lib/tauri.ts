@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { mockRuntime } from "./mockData";
+import { mockAppSources, mockRuntime } from "./mockData";
 import type { PermissionStatus } from "../types/layout";
 import type {
+  AccessibilityDragPayload,
   AppConfig,
   ApplyResult,
   AppSource,
@@ -15,6 +16,7 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
   try {
     return await invoke<RuntimeSnapshot>("get_runtime_snapshot");
   } catch {
+    if ("__TAURI_INTERNALS__" in window) throw new Error("Could not read connected displays.");
     return mockRuntime;
   }
 }
@@ -24,7 +26,9 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
  * that detaches the listener. Used to re-read the display set after the user
  * connects or disconnects a monitor while WorkNeat was in the background.
  */
-export async function watchWindowFocus(onFocus: () => void): Promise<() => void> {
+export async function watchWindowFocus(
+  onFocus: () => void,
+): Promise<() => void> {
   try {
     return await getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (focused) onFocus();
@@ -80,7 +84,9 @@ export async function registerProfileShortcuts(
   }
 }
 
-export async function applyWorkspaceProfile(profile: WorkspaceProfile): Promise<ApplyResult> {
+export async function applyWorkspaceProfile(
+  profile: WorkspaceProfile,
+): Promise<ApplyResult> {
   // Let failures surface (e.g. permission missing) so the UI can report them.
   return await invoke<ApplyResult>("apply_workspace_profile", { profile });
 }
@@ -108,6 +114,7 @@ export async function importConfigFromFile(): Promise<string | null> {
 }
 
 export async function listWindowSources(): Promise<AppSource[]> {
+  if (!("__TAURI_INTERNALS__" in window)) return mockAppSources;
   try {
     return await invoke<AppSource[]>("list_window_sources");
   } catch (error) {
@@ -137,6 +144,23 @@ export async function revealCurrentAppInFinder() {
     return await invoke("reveal_current_app_in_finder");
   } catch {
     return null;
+  }
+}
+
+/**
+ * Returns the WorkNeat.app path to drag into the Accessibility list plus a preview
+ * icon path. Rejects (with the reason) when not running from an installed bundle.
+ */
+export async function getAccessibilityDragPayload(): Promise<AccessibilityDragPayload> {
+  return await invoke<AccessibilityDragPayload>("accessibility_drag_payload");
+}
+
+/** Shows or hides the always-on-top drag-to-grant Accessibility overlay window. */
+export async function setPermissionOverlay(visible: boolean): Promise<void> {
+  try {
+    await invoke("set_permission_overlay", { visible });
+  } catch (error) {
+    console.warn("Unable to toggle the permission overlay", error);
   }
 }
 

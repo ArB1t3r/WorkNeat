@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Button, Chip, Input, TextField, Tooltip } from "@heroui/react";
-import { Keyboard, LocateFixed, Play, Save, ShieldCheck } from "lucide-react";
-import type { PermissionStatus, WorkspaceProfile } from "../types/layout";
+import { Button, Input, TextField, Tooltip } from "@heroui/react";
+import { Keyboard, LocateFixed, Play, Save } from "lucide-react";
+import type { WorkspaceProfile } from "../types/layout";
 import {
   formatHotkeyDisplay,
   hotkeyFromKeyTokens,
@@ -11,7 +11,6 @@ import {
 
 interface TopBarProps {
   profile: WorkspaceProfile;
-  accessibility: PermissionStatus;
   onNameChange: (name: string) => void;
   onHotkeyChange: (hotkey: string) => void;
   onMirror: () => void;
@@ -25,7 +24,6 @@ interface TopBarProps {
 
 export function TopBar({
   profile,
-  accessibility,
   onNameChange,
   onHotkeyChange,
   onMirror,
@@ -41,8 +39,6 @@ export function TopBar({
   const hotkeyButtonRef = useRef<HTMLButtonElement | null>(null);
   const recordedKeyTokensRef = useRef<string[]>([]);
   const commitTimerRef = useRef<number | null>(null);
-  const permissionTone =
-    accessibility === "granted" ? "success" : accessibility === "missing" ? "warning" : "default";
   const statusText =
     shortcutFailures.length > 0
       ? `Shortcut unavailable: ${shortcutFailures.join(", ")}`
@@ -165,15 +161,9 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5">
-        <Chip color={permissionTone} variant="soft">
-          <ShieldCheck size={14} />
-          <Chip.Label>Accessibility {accessibility}</Chip.Label>
-        </Chip>
-
         <Tooltip delay={400}>
-          <Button variant="secondary" className="max-w-[200px]" onPress={onMirror}>
+          <Button variant="secondary" isIconOnly aria-label={`Mirror tracked apps on ${mirrorDisplayName}`} onPress={onMirror}>
             <LocateFixed size={16} />
-            <span className="truncate">Mirror {mirrorDisplayName}</span>
           </Button>
           <Tooltip.Content showArrow>
             <Tooltip.Arrow />
@@ -183,12 +173,11 @@ export function TopBar({
 
         <Tooltip delay={400}>
           <Button
-            isIconOnly
-            variant={hasUnsavedChanges ? "primary" : "secondary"}
+            variant="secondary"
             aria-label="Save layout"
             onPress={onSave}
           >
-            <Save size={16} />
+            <Save size={16} /> Save
           </Button>
           <Tooltip.Content showArrow>
             <Tooltip.Arrow />

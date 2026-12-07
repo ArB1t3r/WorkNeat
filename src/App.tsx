@@ -31,11 +31,20 @@ import {
   revealCurrentAppInFinder,
   requestAccessibilityPermission,
   saveAppConfig,
+  setPermissionOverlay,
   setLaunchAtLogin as setLaunchAtLoginItem,
   watchWindowFocus,
 } from "./lib/tauri";
-import { createAppConfig, loadLocalConfig, saveLocalConfig } from "./lib/storage";
-import { applyThemeMode, loadThemeMode, watchSystemAppearance } from "./lib/theme";
+import {
+  createAppConfig,
+  loadLocalConfig,
+  saveLocalConfig,
+} from "./lib/storage";
+import {
+  applyThemeMode,
+  loadThemeMode,
+  watchSystemAppearance,
+} from "./lib/theme";
 import { checkForUpdate } from "./lib/updater";
 import { mockRuntime } from "./lib/mockData";
 import {
@@ -47,7 +56,7 @@ import {
 import type { AppIconId } from "./types/layout";
 import type { DisplayDescriptor } from "./types/layout";
 
-const APP_VERSION = "0.1.1";
+const APP_VERSION = "0.2.0";
 
 function makeId(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -67,17 +76,29 @@ function configFingerprint(profiles: WorkspaceProfile[]) {
       name: profile.name,
       hotkey: profile.hotkey,
       hotkeyBinding: profile.hotkeyBinding,
+      displaySetSignature: profile.displaySetSignature,
       appRules: profile.appRules,
     })),
   );
 }
 
-function createProfile(runtime: RuntimeSnapshot, profiles: WorkspaceProfile[]): WorkspaceProfile {
+function uniqueLayoutName(profiles: WorkspaceProfile[]) {
+  const names = new Set(profiles.map(profile => profile.name));
+  let index = 1;
+  while (names.has(`Layout ${index}`)) index++;
+  return `Layout ${index}`;
+}
+
+function createProfile(
+  runtime: RuntimeSnapshot,
+  profiles: WorkspaceProfile[],
+  sources: AppSource[],
+): WorkspaceProfile {
   const hotkey = nextAvailableHotkey(profiles);
 
   return {
     id: makeId("profile"),
-    name: "New Layout",
+    name: uniqueLayoutName(profiles),
     hotkey: hotkey.hotkey,
     hotkeyBinding: hotkey.hotkeyBinding,
     displaySetSignature: runtime.displaySetSignature,
@@ -85,7 +106,20 @@ function createProfile(runtime: RuntimeSnapshot, profiles: WorkspaceProfile[]): 
     // editable against — its own display arrangement.
     displays: cloneDisplays(runtime.displays),
     updatedAt: new Date().toISOString(),
-    appRules: [],
+    appRules: sources.flatMap((source): AppRule[] => {
+      const id = makeId("app");
+      const placements = source.windows
+        .filter(win => runtime.displays.some(d => d.identity.id === win.displayId))
+        .map((win, orderIndex) => ({
+          id: makeId("window"), appRuleId: id, orderIndex,
+          title: win.title, displayId: win.displayId, relativeFrame: win.relativeFrame,
+        }));
+      return placements.length ? [{
+        id, appName: source.appName, bundleIdentifier: source.bundleIdentifier,
+        launchBehavior: "skip", windowOrderPolicy: "front-to-back",
+        stackPolicy: { mode: "none", offsetPercent: 0 }, placements,
+      }] : [];
+    }),
   };
 }
 
@@ -93,6 +127,7 @@ function updatePlacementFrame(
   profile: WorkspaceProfile,
   placementId: string,
   frame: RelativeFrame,
+  displayId?: string,
 ): WorkspaceProfile {
   return {
     ...profile,
@@ -100,17 +135,24 @@ function updatePlacementFrame(
     appRules: profile.appRules.map((rule) => ({
       ...rule,
       placements: rule.placements.map((placement) =>
-        placement.id === placementId ? { ...placement, relativeFrame: frame } : placement,
+        placement.id === placementId
+          ? { ...placement, displayId: displayId ?? placement.displayId, relativeFrame: frame }
+          : placement,
       ),
     })),
   };
 }
 
-function updateRule(profile: WorkspaceProfile, nextRule: AppRule): WorkspaceProfile {
+function updateRule(
+  profile: WorkspaceProfile,
+  nextRule: AppRule,
+): WorkspaceProfile {
   return {
     ...profile,
     updatedAt: new Date().toISOString(),
-    appRules: profile.appRules.map((rule) => (rule.id === nextRule.id ? nextRule : rule)),
+    appRules: profile.appRules.map((rule) =>
+      rule.id === nextRule.id ? nextRule : rule,
+    ),
   };
 }
 
@@ -133,11 +175,17 @@ function reorderAppRule(
 ): WorkspaceProfile {
   if (draggedRuleId === targetRuleId) return profile;
 
-  const draggedRule = profile.appRules.find((rule) => rule.id === draggedRuleId);
+  const draggedRule = profile.appRules.find(
+    (rule) => rule.id === draggedRuleId,
+  );
   if (!draggedRule) return profile;
 
-  const remainingRules = profile.appRules.filter((rule) => rule.id !== draggedRuleId);
-  const targetIndex = remainingRules.findIndex((rule) => rule.id === targetRuleId);
+  const remainingRules = profile.appRules.filter(
+    (rule) => rule.id !== draggedRuleId,
+  );
+  const targetIndex = remainingRules.findIndex(
+    (rule) => rule.id === targetRuleId,
+  );
   if (targetIndex === -1) return profile;
 
   const insertIndex = position === "after" ? targetIndex + 1 : targetIndex;
@@ -166,11 +214,13 @@ function applyStack(rule: AppRule): AppRule {
       ...rest.map((placement, index) => {
         const multiplier = index + 1;
         const dx =
-          rule.stackPolicy.mode === "horizontal" || rule.stackPolicy.mode === "diagonal"
+          rule.stackPolicy.mode === "horizontal" ||
+          rule.stackPolicy.mode === "diagonal"
             ? base.relativeFrame.width * offset * multiplier
             : 0;
         const dy =
-          rule.stackPolicy.mode === "vertical" || rule.stackPolicy.mode === "diagonal"
+          rule.stackPolicy.mode === "vertical" ||
+          rule.stackPolicy.mode === "diagonal"
             ? base.relativeFrame.height * offset * multiplier
             : 0;
 
@@ -179,8 +229,14 @@ function applyStack(rule: AppRule): AppRule {
           displayId: base.displayId,
           relativeFrame: {
             ...base.relativeFrame,
-            x: Math.min(base.relativeFrame.x + dx, 1 - base.relativeFrame.width),
-            y: Math.min(base.relativeFrame.y + dy, 1 - base.relativeFrame.height),
+            x: Math.min(
+              base.relativeFrame.x + dx,
+              1 - base.relativeFrame.width,
+            ),
+            y: Math.min(
+              base.relativeFrame.y + dy,
+              1 - base.relativeFrame.height,
+            ),
           },
         };
       }),
@@ -193,7 +249,11 @@ function mirrorTrackedApps(
   sources: AppSource[],
   displaySetSignature: string,
   activeDisplayId?: string | null,
-): { profile: WorkspaceProfile; mirroredApps: number; mirroredWindows: number } {
+): {
+  profile: WorkspaceProfile;
+  mirroredApps: number;
+  mirroredWindows: number;
+} {
   let mirroredApps = 0;
   let mirroredWindows = 0;
 
@@ -202,7 +262,8 @@ function mirrorTrackedApps(
 
   for (const source of sources) {
     const rule = profile.appRules.find(
-      (item) => !visibleRuleIds.includes(item.id) && sourceMatchesRule(source, item),
+      (item) =>
+        !visibleRuleIds.includes(item.id) && sourceMatchesRule(source, item),
     );
     const sourceWindows = activeDisplayId
       ? source.windows.filter((window) => window.displayId === activeDisplayId)
@@ -215,10 +276,14 @@ function mirrorTrackedApps(
 
     visibleRuleIds.push(rule.id);
     const existingDisplayPlacements = activeDisplayId
-      ? rule.placements.filter((placement) => placement.displayId === activeDisplayId)
+      ? rule.placements.filter(
+          (placement) => placement.displayId === activeDisplayId,
+        )
       : rule.placements;
     const retainedPlacements = activeDisplayId
-      ? rule.placements.filter((placement) => placement.displayId !== activeDisplayId)
+      ? rule.placements.filter(
+          (placement) => placement.displayId !== activeDisplayId,
+        )
       : [];
     const mirroredPlacements = sourceWindows.map((window, index) => ({
       id: existingDisplayPlacements[index]?.id ?? makeId("window"),
@@ -231,17 +296,21 @@ function mirrorTrackedApps(
 
     mirroredRules.set(rule.id, {
       ...rule,
-      placements: [...retainedPlacements, ...mirroredPlacements].map((placement, index) => ({
-        ...placement,
-        orderIndex: index,
-      })),
+      placements: [...retainedPlacements, ...mirroredPlacements].map(
+        (placement, index) => ({
+          ...placement,
+          orderIndex: index,
+        }),
+      ),
     });
   }
 
   const visibleRules = visibleRuleIds
     .map((ruleId) => mirroredRules.get(ruleId))
     .filter((rule): rule is AppRule => Boolean(rule));
-  const remainingRules = profile.appRules.filter((rule) => !visibleRuleIds.includes(rule.id));
+  const remainingRules = profile.appRules.filter(
+    (rule) => !visibleRuleIds.includes(rule.id),
+  );
   const appRules = [...visibleRules, ...remainingRules];
 
   return {
@@ -269,7 +338,8 @@ function distinctPlacementDisplayIds(profile: WorkspaceProfile): string[] {
   const ids: string[] = [];
   for (const rule of profile.appRules) {
     for (const placement of rule.placements) {
-      if (placement.displayId && !ids.includes(placement.displayId)) ids.push(placement.displayId);
+      if (placement.displayId && !ids.includes(placement.displayId))
+        ids.push(placement.displayId);
     }
   }
   return ids;
@@ -277,7 +347,11 @@ function distinctPlacementDisplayIds(profile: WorkspaceProfile): string[] {
 
 function displayNameFromId(displayId: string, index: number): string {
   const token = displayId.toLowerCase();
-  if (token.includes("builtin") || token.includes("built-in") || token.includes("retina")) {
+  if (
+    token.includes("builtin") ||
+    token.includes("built-in") ||
+    token.includes("retina")
+  ) {
     return "Built-in Display";
   }
   if (token.includes("left")) return "Display (Left)";
@@ -302,7 +376,9 @@ function synthesizeProfileDisplays(
   const ids = distinctPlacementDisplayIds(profile);
   if (ids.length === 0) return cloneDisplays(runtime.displays);
 
-  const liveById = new Map(runtime.displays.map((display) => [display.identity.id, display]));
+  const liveById = new Map(
+    runtime.displays.map((display) => [display.identity.id, display]),
+  );
   if (ids.every((id) => liveById.has(id))) {
     return ids.map((id) => cloneDisplays([liveById.get(id)!])[0]);
   }
@@ -319,7 +395,12 @@ function synthesizeProfileDisplays(
         isBuiltIn: live?.identity.isBuiltIn ?? index === 0,
       },
       frame: { x: index * width, y: 0, width, height },
-      nativeFrame: { x: index * width * 2, y: 0, width: width * 2, height: height * 2 },
+      nativeFrame: {
+        x: index * width * 2,
+        y: 0,
+        width: width * 2,
+        height: height * 2,
+      },
       scaleFactor: live?.scaleFactor ?? 2,
     };
   });
@@ -336,10 +417,15 @@ function hydrateProfileDisplays(
   runtime: RuntimeSnapshot,
 ): WorkspaceProfile {
   if (!profile.displays || profile.displays.length === 0) {
-    return { ...profile, displays: synthesizeProfileDisplays(profile, runtime) };
+    return {
+      ...profile,
+      displays: synthesizeProfileDisplays(profile, runtime),
+    };
   }
 
-  const liveById = new Map(runtime.displays.map((display) => [display.identity.id, display]));
+  const liveById = new Map(
+    runtime.displays.map((display) => [display.identity.id, display]),
+  );
   const displays = profile.displays.map((display) => {
     const live = liveById.get(display.identity.id);
     return live ? cloneDisplays([live])[0] : display;
@@ -350,9 +436,15 @@ function hydrateProfileDisplays(
 
 export default function App() {
   const initialConfig = useMemo(() => loadLocalConfig(), []);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [runtime, setRuntime] = useState<RuntimeSnapshot>(mockRuntime);
-  const [profiles, setProfiles] = useState<WorkspaceProfile[]>(() => initialConfig.profiles);
-  const [appIconId, setAppIconId] = useState<AppIconId>(initialConfig.appIconId);
+  const [profiles, setProfiles] = useState<WorkspaceProfile[]>(
+    () => initialConfig.profiles,
+  );
+  const [appIconId, setAppIconId] = useState<AppIconId>(
+    initialConfig.appIconId,
+  );
   const [hideDockWhenMinimized, setHideDockWhenMinimized] = useState(
     initialConfig.hideDockWhenMinimized,
   );
@@ -371,8 +463,11 @@ export default function App() {
     configFingerprint(initialConfig.profiles),
   );
   const [shortcutFailures, setShortcutFailures] = useState<string[]>([]);
-  const [activeProfileId, setActiveProfileId] = useState(initialConfig.profiles[0]?.id ?? "");
+  const [activeProfileId, setActiveProfileId] = useState(
+    initialConfig.profiles[0]?.id ?? "",
+  );
   const [appSources, setAppSources] = useState<AppSource[]>([]);
+  const [permissionFlowActive, setPermissionFlowActive] = useState(false);
   const notify = (message: string) => toast(message);
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -384,39 +479,57 @@ export default function App() {
     profiles[0]?.appRules[0]?.placements[0]?.id ?? null,
   );
   const [activeDisplayId, setActiveDisplayId] = useState(
-    profiles[0]?.appRules[0]?.placements[0]?.displayId ?? mockRuntime.displays[0]?.identity.id ?? "",
+    profiles[0]?.appRules[0]?.placements[0]?.displayId ??
+      mockRuntime.displays[0]?.identity.id ??
+      "",
   );
 
   const activeProfile = useMemo(
-    () => profiles.find((profile) => profile.id === activeProfileId) ?? profiles[0],
+    () =>
+      profiles.find((profile) => profile.id === activeProfileId) ?? profiles[0],
     [activeProfileId, profiles],
   );
-  const currentConfigFingerprint = useMemo(() => configFingerprint(profiles), [profiles]);
+  const currentConfigFingerprint = useMemo(
+    () => configFingerprint(profiles),
+    [profiles],
+  );
   const hasUnsavedChanges = currentConfigFingerprint !== savedConfigFingerprint;
   // The editor renders the *layout's own* display arrangement (falling back to the
   // live set for a layout that has none yet), so a layout stays editable even when
   // its monitors are unplugged.
   const editorDisplays = useMemo(
-    () => (activeProfile?.displays?.length ? activeProfile.displays : runtime.displays),
-    [activeProfile, runtime.displays],
+    () =>
+      activeProfile?.displays?.length && activeProfile.displaySetSignature !== runtime.displaySetSignature
+        ? activeProfile.displays
+        : runtime.displays,
+    [activeProfile, runtime],
   );
   const connectedDisplayIds = useMemo(
     () => new Set(runtime.displays.map((display) => display.identity.id)),
     [runtime.displays],
   );
   const offlineDisplayCount = useMemo(
-    () => editorDisplays.filter((display) => !connectedDisplayIds.has(display.identity.id)).length,
+    () =>
+      editorDisplays.filter(
+        (display) => !connectedDisplayIds.has(display.identity.id),
+      ).length,
     [editorDisplays, connectedDisplayIds],
   );
   const connectedNotInProfileCount = useMemo(
     () =>
       runtime.displays.filter(
-        (display) => !editorDisplays.some((item) => item.identity.id === display.identity.id),
+        (display) =>
+          !editorDisplays.some(
+            (item) => item.identity.id === display.identity.id,
+          ),
       ).length,
     [runtime.displays, editorDisplays],
   );
-  const displaySetupMatchesConnected = offlineDisplayCount === 0 && connectedNotInProfileCount === 0;
-  const activeDisplay = editorDisplays.find((display) => display.identity.id === activeDisplayId);
+  const displaySetupMatchesConnected =
+    offlineDisplayCount === 0 && connectedNotInProfileCount === 0;
+  const activeDisplay = editorDisplays.find(
+    (display) => display.identity.id === activeDisplayId,
+  );
   const activeDisplayName = activeDisplay?.identity.name ?? "display";
 
   useEffect(() => {
@@ -427,7 +540,7 @@ export default function App() {
       // the *current* display snapshot — not a stale closure — before it is stored:
       // legacy layouts get their own display set seeded, and connected monitors'
       // geometry is healed, without ever rewriting placement display ids.
-      const [snapshot, sources, launchEnabled, config] = await Promise.all([
+      const [snapshot, sources, launchEnabled, diskConfig] = await Promise.all([
         getRuntimeSnapshot(),
         listWindowSources(),
         isLaunchAtLoginEnabled(),
@@ -439,7 +552,8 @@ export default function App() {
       setAppSources(sources);
       setLaunchAtLogin(launchEnabled);
       configLoadedRef.current = true;
-      if (!config) return;
+      setLoaded(true);
+      const config = diskConfig ?? initialConfig;
 
       const hydratedConfig = createAppConfig({
         profiles: config.profiles,
@@ -452,7 +566,6 @@ export default function App() {
       const nextProfiles = hydratedConfig.profiles.map((profile) =>
         hydrateProfileDisplays(profile, snapshot),
       );
-      setProfiles(nextProfiles);
       savedProfilesRef.current = nextProfiles;
       setAppIconId(hydratedConfig.appIconId);
       setHideDockWhenMinimized(hydratedConfig.hideDockWhenMinimized);
@@ -462,12 +575,14 @@ export default function App() {
       setSuppressMoveWarnings(config.suppressMoveWarnings);
       setIcloudSync(config.icloudSync);
       setSavedConfigFingerprint(configFingerprint(nextProfiles));
-      setActiveProfileId((current) =>
-        nextProfiles.some((profile) => profile.id === current)
-          ? current
-          : (nextProfiles[0]?.id ?? ""),
+      const match = nextProfiles.find(profile =>
+        profile.displaySetSignature === snapshot.displaySetSignature,
       );
-      const firstProfile = nextProfiles[0] ?? null;
+      const firstProfile = match ?? (snapshot.accessibility === "missing"
+        ? nextProfiles[0] : createProfile(snapshot, nextProfiles, sources));
+      setProfiles(!match && firstProfile && snapshot.accessibility !== "missing"
+        ? [firstProfile, ...nextProfiles] : nextProfiles);
+      setActiveProfileId(firstProfile?.id ?? "");
       const nextPlacement = firstProfile?.appRules[0]?.placements[0] ?? null;
       setSelectedPlacementId(nextPlacement?.id ?? null);
       setActiveDisplayId(
@@ -476,7 +591,9 @@ export default function App() {
           snapshot.displays[0]?.identity.id ??
           "",
       );
-    })();
+    })().catch(() => {
+      if (!cancelled) setLoadError(true);
+    });
 
     return () => {
       cancelled = true;
@@ -489,7 +606,10 @@ export default function App() {
     applyThemeMode({ mode: theme });
   }, [theme]);
 
-  useEffect(() => watchSystemAppearance({ getMode: () => themeRef.current }), []);
+  useEffect(
+    () => watchSystemAppearance({ getMode: () => themeRef.current }),
+    [],
+  );
 
   // ⌘, opens the unified Settings sheet, matching the macOS convention.
   useEffect(() => {
@@ -533,28 +653,111 @@ export default function App() {
     // global shortcuts and applies the matching layout directly when triggered.
     // Keeping the trigger path in Rust avoids a webview IPC round-trip, so the
     // window repositioning starts with noticeably lower latency.
-    registerProfileShortcuts(ensureUniqueProfileHotkeys(profiles)).then((failures) => {
-      setShortcutFailures(failures);
-      if (failures.length > 0) {
-        notify(`Shortcut unavailable: ${failures.join(", ")}`);
-      }
-    });
-  }, [profiles]);
+    if (!loaded) return;
+    registerProfileShortcuts(ensureUniqueProfileHotkeys(profiles)).then(
+      (failures) => {
+        setShortcutFailures(failures);
+        if (failures.length > 0) {
+          notify(`Shortcut unavailable: ${failures.join(", ")}`);
+        }
+      },
+    );
+  }, [profiles, loaded]);
 
   function replaceActiveProfile(nextProfile: WorkspaceProfile) {
     setProfiles((current) =>
-      current.map((profile) => (profile.id === nextProfile.id ? nextProfile : profile)),
+      current.map((profile) =>
+        profile.id === nextProfile.id ? nextProfile : profile,
+      ),
     );
   }
 
   async function refreshRuntime() {
-    const nextRuntime = await getRuntimeSnapshot();
-    setRuntime(nextRuntime);
-    return nextRuntime;
+    try {
+      const nextRuntime = await getRuntimeSnapshot();
+      setRuntime(nextRuntime);
+      return nextRuntime;
+    } catch (error) {
+      toast.danger(errorMessage(error));
+      return runtime;
+    }
   }
 
-  function handleUpdatePlacement(placementId: string, frame: RelativeFrame) {
-    replaceActiveProfile(updatePlacementFrame(activeProfile, placementId, frame));
+  // Permission may be granted after the initial read. Capture once at that
+  // transition, never on ordinary focus changes or while editing a draft.
+  const previousPermission = useRef(runtime.accessibility);
+  useEffect(() => {
+    const granted = previousPermission.current === "missing" && runtime.accessibility === "granted";
+    previousPermission.current = runtime.accessibility;
+    if (!loaded || !granted) return;
+    const match = profiles.find(p => p.displaySetSignature === runtime.displaySetSignature);
+    if (!match) void handleCreateProfile();
+    else void listWindowSources().then(setAppSources);
+  }, [loaded, runtime.accessibility]);
+
+  const capturing = useRef(false);
+  async function handleCreateProfile() {
+    if (capturing.current) return;
+    capturing.current = true;
+    try {
+      const snapshot = await getRuntimeSnapshot();
+      setRuntime(snapshot);
+      if (snapshot.accessibility === "missing") return;
+      const sources = await listWindowSources();
+      setAppSources(sources);
+      const nextProfile = createProfile(snapshot, profiles, sources);
+      const first = nextProfile.appRules[0]?.placements[0];
+      setProfiles(current => [nextProfile, ...current]);
+      setActiveProfileId(nextProfile.id);
+      setSelectedPlacementId(first?.id ?? null);
+      setActiveDisplayId(first?.displayId ?? snapshot.displays[0]?.identity.id ?? "");
+      if (!first) notify("No visible windows found. Open an app and try again.");
+    } catch (error) {
+      toast.danger(errorMessage(error));
+    } finally {
+      capturing.current = false;
+    }
+  }
+
+  /**
+   * Opens System Settings › Accessibility and raises the always-on-top overlay so
+   * the user can drag WorkNeat straight into the list. Polling (below) watches for
+   * the grant and tears the overlay down automatically.
+   */
+  async function handleDragToGrant() {
+    await openAccessibilitySettings();
+    await setPermissionOverlay(true);
+    setPermissionFlowActive(true);
+  }
+
+  // While the drag-to-grant overlay is up the main window isn't focused, so the
+  // focus watcher can't detect the grant — poll instead, then dismiss the overlay
+  // the moment macOS reports Accessibility as granted.
+  useEffect(() => {
+    if (!permissionFlowActive) return;
+
+    let cancelled = false;
+    const interval = setInterval(async () => {
+      const snapshot = await refreshRuntime();
+      if (cancelled) return;
+      if (snapshot.accessibility === "granted") {
+        setPermissionFlowActive(false);
+        void setPermissionOverlay(false);
+      }
+    }, 1200);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      void setPermissionOverlay(false);
+    };
+  }, [permissionFlowActive]);
+
+  function handleUpdatePlacement(placementId: string, frame: RelativeFrame, displayId?: string) {
+    if (displayId) setActiveDisplayId(displayId);
+    replaceActiveProfile(
+      updatePlacementFrame(activeProfile, placementId, frame, displayId),
+    );
   }
 
   function handleSelectPlacement(placementId: string) {
@@ -594,13 +797,15 @@ export default function App() {
     const config = createAppConfig({
       profiles: savedProfilesRef.current,
       appIconId: overrides.appIconId ?? appIconId,
-      hideDockWhenMinimized: overrides.hideDockWhenMinimized ?? hideDockWhenMinimized,
+      hideDockWhenMinimized:
+        overrides.hideDockWhenMinimized ?? hideDockWhenMinimized,
       snapToGrid: overrides.snapToGrid ?? snapToGrid,
       theme: overrides.theme ?? theme,
       launchAtLogin: overrides.launchAtLogin ?? launchAtLogin,
       gridColumns: overrides.gridColumns ?? gridColumns,
       gridRows: overrides.gridRows ?? gridRows,
-      suppressMoveWarnings: overrides.suppressMoveWarnings ?? suppressMoveWarnings,
+      suppressMoveWarnings:
+        overrides.suppressMoveWarnings ?? suppressMoveWarnings,
       icloudSync: overrides.icloudSync ?? icloudSync,
     });
     saveLocalConfig(config);
@@ -609,7 +814,10 @@ export default function App() {
 
   /** Replaces all in-memory layout + preference state from a loaded config. */
   function adoptConfig(config: AppConfig) {
-    const nextProfiles = config.profiles.map((profile) => hydrateProfileDisplays(profile, runtime));
+    const nextProfiles = config.profiles.map((profile) =>
+      hydrateProfileDisplays(profile, runtime),
+    );
+    if (!nextProfiles.length) return;
     setProfiles(nextProfiles);
     setAppIconId(config.appIconId);
     setHideDockWhenMinimized(config.hideDockWhenMinimized);
@@ -622,7 +830,7 @@ export default function App() {
     savedProfilesRef.current = nextProfiles;
     setSavedConfigFingerprint(configFingerprint(nextProfiles));
 
-    const firstProfile = nextProfiles[0] ?? null;
+    const firstProfile = nextProfiles.find(p => p.displaySetSignature === runtime.displaySetSignature) ?? nextProfiles[0];
     const firstPlacement = firstProfile?.appRules[0]?.placements[0] ?? null;
     setActiveProfileId(firstProfile?.id ?? "");
     setSelectedPlacementId(firstPlacement?.id ?? null);
@@ -661,7 +869,9 @@ export default function App() {
       setLaunchAtLogin(nextEnabled);
       void persistConfig({ launchAtLogin: nextEnabled });
       notify(
-        nextEnabled ? "WorkNeat will launch at login." : "Removed WorkNeat from login items.",
+        nextEnabled
+          ? "WorkNeat will launch at login."
+          : "Removed WorkNeat from login items.",
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -678,6 +888,17 @@ export default function App() {
     const remaining = profiles.filter((profile) => profile.id !== profileId);
     setProfiles(remaining);
 
+    // Deletion is destructive and structural — commit it to disk right away so
+    // the layout can't reappear on the next launch. persistConfig writes the LAST
+    // SAVED set, so drop the profile from that reference (not the possibly
+    // half-edited in-memory profiles) to avoid silently committing pending draft
+    // edits to other layouts alongside the deletion.
+    const nextSaved = savedProfilesRef.current.filter(
+      (profile) => profile.id !== profileId,
+    );
+    savedProfilesRef.current = nextSaved;
+    setSavedConfigFingerprint(configFingerprint(nextSaved));
+
     if (activeProfileId === profileId) {
       const nextProfile = remaining[0];
       const nextPlacement = nextProfile?.appRules[0]?.placements[0] ?? null;
@@ -691,10 +912,17 @@ export default function App() {
       );
     }
 
+    void persistConfig();
     notify("Layout deleted.");
   }
 
-  function handleGridChange({ columns, rows }: { columns: number; rows: number }) {
+  function handleGridChange({
+    columns,
+    rows,
+  }: {
+    columns: number;
+    rows: number;
+  }) {
     setGridColumns(columns);
     setGridRows(rows);
     void persistConfig({ gridColumns: columns, gridRows: rows });
@@ -744,7 +972,9 @@ export default function App() {
         suppressMoveWarnings,
         icloudSync,
       });
-      const exported = await exportConfigToFile(JSON.stringify(config, null, 2));
+      const exported = await exportConfigToFile(
+        JSON.stringify(config, null, 2),
+      );
       if (exported) notify("Layouts exported.");
     } catch (error) {
       toast.danger(`Export failed: ${errorMessage(error)}`);
@@ -757,6 +987,7 @@ export default function App() {
       if (!raw) return;
 
       const parsed = JSON.parse(raw) as Partial<AppConfig>;
+      if (!parsed.profiles?.length) throw new Error("No layouts found.");
       // Keep machine-specific prefs (login item, iCloud) local; import the rest.
       const imported = createAppConfig({
         profiles: parsed.profiles ?? [],
@@ -775,6 +1006,7 @@ export default function App() {
         hydrateProfileDisplays(profile, runtime),
       );
       const hydratedImport = { ...imported, profiles: importedProfiles };
+      savedProfilesRef.current = importedProfiles;
       setProfiles(importedProfiles);
       savedProfilesRef.current = importedProfiles;
       setAppIconId(imported.appIconId);
@@ -786,7 +1018,7 @@ export default function App() {
       applyThemeMode({ mode: imported.theme });
       setTheme(imported.theme);
 
-      const firstProfile = importedProfiles[0] ?? null;
+      const firstProfile = importedProfiles.find(p => p.displaySetSignature === runtime.displaySetSignature) ?? importedProfiles[0];
       const firstPlacement = firstProfile?.appRules[0]?.placements[0] ?? null;
       setActiveProfileId(firstProfile?.id ?? "");
       setSelectedPlacementId(firstPlacement?.id ?? null);
@@ -849,7 +1081,9 @@ export default function App() {
     targetRuleId: string,
     position: "before" | "after",
   ) {
-    replaceActiveProfile(reorderAppRule(activeProfile, draggedRuleId, targetRuleId, position));
+    replaceActiveProfile(
+      reorderAppRule(activeProfile, draggedRuleId, targetRuleId, position),
+    );
     notify("Updated front-to-back layer order.");
   }
 
@@ -867,7 +1101,9 @@ export default function App() {
     }
 
     const nextDisplays = cloneDisplays(runtime.displays);
-    const validIds = new Set(nextDisplays.map((display) => display.identity.id));
+    const validIds = new Set(
+      nextDisplays.map((display) => display.identity.id),
+    );
     const primaryId = nextDisplays[0].identity.id;
     const nextProfile: WorkspaceProfile = {
       ...activeProfile,
@@ -877,30 +1113,31 @@ export default function App() {
       appRules: activeProfile.appRules.map((rule) => ({
         ...rule,
         placements: rule.placements.map((placement) =>
-          validIds.has(placement.displayId) ? placement : { ...placement, displayId: primaryId },
+          validIds.has(placement.displayId)
+            ? placement
+            : { ...placement, displayId: primaryId },
         ),
       })),
     };
 
-    const nextProfiles = profiles.map((profile) =>
-      profile.id === nextProfile.id ? nextProfile : profile,
-    );
-    setProfiles(nextProfiles);
-    savedProfilesRef.current = nextProfiles;
-    setSavedConfigFingerprint(configFingerprint(nextProfiles));
+    replaceActiveProfile(nextProfile);
     setActiveDisplayId(primaryId);
-    void persistConfig();
     notify("Layout matched to the connected displays.");
   }
 
-  function handleMovePlacementToDisplay(placementId: string, displayId: string) {
+  function handleMovePlacementToDisplay(
+    placementId: string,
+    displayId: string,
+  ) {
     const nextProfile: WorkspaceProfile = {
       ...activeProfile,
       updatedAt: new Date().toISOString(),
       appRules: activeProfile.appRules.map((rule) => ({
         ...rule,
         placements: rule.placements.map((placement) =>
-          placement.id === placementId ? { ...placement, displayId } : placement,
+          placement.id === placementId
+            ? { ...placement, displayId }
+            : placement,
         ),
       })),
     };
@@ -988,7 +1225,7 @@ export default function App() {
       appRules: [...activeProfile.appRules, nextRule],
     });
     setSelectedPlacementId(placements[0]?.id ?? null);
-    notify(`Added ${source.appName}. Mirror will refresh its current frames.`);
+    notify(`Added ${source.appName}.`);
   }
 
   function handleAddWindow(ruleId: string) {
@@ -1024,7 +1261,9 @@ export default function App() {
     };
 
     replaceActiveProfile(nextProfile);
-    setSelectedPlacementId(nextProfile.appRules.flatMap((rule) => rule.placements)[0]?.id ?? null);
+    setSelectedPlacementId(
+      nextProfile.appRules.flatMap((rule) => rule.placements)[0]?.id ?? null,
+    );
   }
 
   function handleDeleteAppRule(ruleId: string) {
@@ -1035,7 +1274,9 @@ export default function App() {
     };
 
     replaceActiveProfile(nextProfile);
-    setSelectedPlacementId(nextProfile.appRules.flatMap((rule) => rule.placements)[0]?.id ?? null);
+    setSelectedPlacementId(
+      nextProfile.appRules.flatMap((rule) => rule.placements)[0]?.id ?? null,
+    );
   }
 
   async function handleMirror() {
@@ -1045,7 +1286,9 @@ export default function App() {
     }
 
     if (!displaySetupMatchesConnected) {
-      notify("Connect this layout's displays to mirror their current window positions.");
+      notify(
+        "Connect this layout's displays to mirror their current window positions.",
+      );
       return;
     }
 
@@ -1056,10 +1299,12 @@ export default function App() {
 
     const sources = await listWindowSources();
     setAppSources(sources);
-    const mirrorDisplayId = activeDisplayId || runtime.displays[0]?.identity.id || null;
+    const mirrorDisplayId =
+      activeDisplayId || runtime.displays[0]?.identity.id || null;
     const mirrorDisplayName =
-      runtime.displays.find((display) => display.identity.id === mirrorDisplayId)?.identity.name ??
-      "active display";
+      runtime.displays.find(
+        (display) => display.identity.id === mirrorDisplayId,
+      )?.identity.name ?? "active display";
     const mirrored = mirrorTrackedApps(
       activeProfile,
       sources,
@@ -1093,7 +1338,9 @@ export default function App() {
     try {
       const result = await applyWorkspaceProfile(activeProfile);
       if (result.movedWindows === 0) {
-        notify(`Applied ${activeProfile.name} — couldn't confirm any window moved.`);
+        notify(
+          `Applied ${activeProfile.name} — couldn't confirm any window moved.`,
+        );
       } else if (result.unmovedApps.length > 0 && !suppressMoveWarnings) {
         setMoveWarningApps(result.unmovedApps);
       } else {
@@ -1107,18 +1354,28 @@ export default function App() {
   async function handleRefreshAppSources() {
     const sources = await listWindowSources();
     setAppSources(sources);
-    const windowCount = sources.reduce((sum, source) => sum + source.windowCount, 0);
-    notify(`Found ${sources.length} running apps with ${windowCount} visible windows.`);
+    const windowCount = sources.reduce(
+      (sum, source) => sum + source.windowCount,
+      0,
+    );
+    notify(
+      `Found ${sources.length} running apps with ${windowCount} visible windows.`,
+    );
   }
 
-  if (!activeProfile) {
-    return null;
+  if (loadError) {
+    return <main className="grid h-screen place-content-center gap-4">
+      Could not read the current desktop.
+      <Button onPress={() => window.location.reload()}>Retry</Button>
+    </main>;
   }
+  if (!loaded) return null;
 
   if (runtime.accessibility === "missing") {
     return (
       <PermissionGate
         runtime={runtime}
+        onDragToGrant={handleDragToGrant}
         onOpenSettings={openAccessibilitySettings}
         onRevealCurrentApp={revealCurrentAppInFinder}
         onRequestPermission={async () => {
@@ -1130,6 +1387,10 @@ export default function App() {
     );
   }
 
+  if (!activeProfile) return <main className="grid h-screen place-content-center">
+    <Button onPress={handleCreateProfile}>Read current desktop</Button>
+  </main>;
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -1138,7 +1399,9 @@ export default function App() {
         runtime={runtime}
         appIconId={appIconId}
         onSelectProfile={(profileId) => {
-          const nextProfile = profiles.find((profile) => profile.id === profileId);
+          const nextProfile = profiles.find(
+            (profile) => profile.id === profileId,
+          );
           const nextPlacement = nextProfile?.appRules[0]?.placements[0] ?? null;
           setActiveProfileId(profileId);
           setSelectedPlacementId(nextPlacement?.id ?? null);
@@ -1149,13 +1412,7 @@ export default function App() {
               "",
           );
         }}
-        onCreateProfile={() => {
-          const nextProfile = createProfile(runtime, profiles);
-          setProfiles((current) => [nextProfile, ...current]);
-          setActiveProfileId(nextProfile.id);
-          setSelectedPlacementId(null);
-          setActiveDisplayId(nextProfile.displays[0]?.identity.id ?? "");
-        }}
+        onCreateProfile={() => void handleCreateProfile()}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onDeleteProfile={handleDeleteProfile}
       />
@@ -1163,8 +1420,9 @@ export default function App() {
       <section className="workspace">
         <TopBar
           profile={activeProfile}
-          accessibility={runtime.accessibility}
-          onNameChange={(name) => replaceActiveProfile({ ...activeProfile, name })}
+          onNameChange={(name) =>
+            replaceActiveProfile({ ...activeProfile, name })
+          }
           onHotkeyChange={(hotkey) => {
             if (!isHotkeyAvailable(profiles, hotkey, activeProfile.id)) {
               notify("That hotkey is already used by another layout.");
@@ -1197,6 +1455,7 @@ export default function App() {
 
         <div className="workspace-body">
           <DisplayCanvas
+            key={activeProfile.id}
             profile={activeProfile}
             displays={editorDisplays}
             connectedDisplayIds={connectedDisplayIds}
@@ -1259,7 +1518,10 @@ export default function App() {
       />
 
       {moveWarningApps ? (
-        <MoveWarningDialog apps={moveWarningApps} onDismiss={handleMoveWarningDismiss} />
+        <MoveWarningDialog
+          apps={moveWarningApps}
+          onDismiss={handleMoveWarningDismiss}
+        />
       ) : null}
     </div>
   );
@@ -1296,7 +1558,12 @@ function DisplaySetupBanner({
     <div className="mx-4 mt-3 flex items-center gap-3 rounded-xl border border-field-border bg-warning-soft px-3.5 py-2.5 text-sm text-warning">
       <MonitorOff size={16} className="shrink-0" />
       <span className="min-w-0 flex-1">{message}</span>
-      <Button size="sm" variant="secondary" isDisabled={!canMatch} onPress={onMatch}>
+      <Button
+        size="sm"
+        variant="secondary"
+        isDisabled={!canMatch}
+        onPress={onMatch}
+      >
         Match connected displays
       </Button>
     </div>

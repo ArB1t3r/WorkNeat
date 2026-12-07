@@ -33,6 +33,12 @@ export function Sidebar({
     return profiles.filter((profile) => profile.name.toLowerCase().includes(trimmed));
   }, [profiles, query]);
 
+  const groups = new Map<string, WorkspaceProfile[]>([[runtime.displaySetSignature, []]]);
+  for (const profile of filteredProfiles) {
+    const key = profile.displaySetSignature;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(profile);
+  }
   const canDelete = profiles.length > 1;
 
   return (
@@ -44,7 +50,8 @@ export function Sidebar({
         <div className="min-w-0">
           <div className="text-sm font-bold leading-tight">WorkNeat</div>
           <div className="truncate text-xs text-muted">
-            {runtime.displays.length} {runtime.displays.length === 1 ? "display" : "displays"} connected
+            {runtime.displays.length} {runtime.displays.length === 1 ? "display" : "displays"}{" "}
+            connected
           </div>
         </div>
       </div>
@@ -59,18 +66,17 @@ export function Sidebar({
         </div>
       </TextField>
 
-      <div className="flex items-center justify-between px-1 text-xs font-semibold uppercase tracking-wide text-muted">
-        <span>Layouts</span>
-        <Tooltip delay={300}>
-          <Button isIconOnly size="sm" variant="tertiary" aria-label="Create layout" onPress={onCreateProfile}>
-            <Plus size={16} />
-          </Button>
-          <Tooltip.Content showArrow>
-            <Tooltip.Arrow />
-            New layout
-          </Tooltip.Content>
-        </Tooltip>
-      </div>
+      <Button
+        variant="secondary"
+        fullWidth
+        onPress={() => {
+          setQuery("");
+          onCreateProfile();
+        }}
+      >
+        <Plus size={16} />
+        New from desktop
+      </Button>
 
       <ScrollShadow hideScrollBar className="-mx-1 min-h-0 flex-1 px-1">
         {filteredProfiles.length === 0 ? (
@@ -79,57 +85,77 @@ export function Sidebar({
           </div>
         ) : (
           <div className="flex flex-col gap-1">
-            {filteredProfiles.map((profile) => {
-              const isActive = profile.id === activeProfileId;
+            {Array.from(
+              groups,
+              ([signature, layouts]) =>
+                layouts.length > 0 && (
+                  <section key={signature} className="mb-3 flex min-w-0 flex-col gap-1">
+                    <h2
+                      title={signature}
+                      className="truncate px-2 pb-1 text-xs font-semibold text-muted"
+                    >
+                      {signature === runtime.displaySetSignature
+                        ? "Current displays"
+                        : layouts[0].displays.map((d) => d.identity.name).join(" + ") ||
+                          "Other displays"}
+                    </h2>
+                    {layouts.map((profile) => {
+                      const isActive = profile.id === activeProfileId;
 
-              return (
-                <div
-                  key={profile.id}
-                  className={[
-                    "group flex items-center gap-1 rounded-lg pr-1 transition-colors",
-                    isActive ? "bg-surface shadow-surface" : "hover:bg-surface-secondary",
-                  ].join(" ")}
-                >
-                  <button
-                    type="button"
-                    aria-current={isActive ? "page" : undefined}
-                    className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left"
-                    onClick={() => onSelectProfile(profile.id)}
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">{profile.name}</span>
-                      <span className="block text-xs text-muted">
-                        {profile.appRules.length} {profile.appRules.length === 1 ? "app" : "apps"}
-                      </span>
-                    </span>
-                    {profile.hotkey ? (
-                      <Chip size="sm" variant="secondary">
-                        <Chip.Label>{profile.hotkey}</Chip.Label>
-                      </Chip>
-                    ) : null}
-                  </button>
+                      return (
+                        <div
+                          key={profile.id}
+                          className={[
+                            "group flex items-center gap-1 rounded-lg pr-1 transition-colors",
+                            isActive ? "bg-surface shadow-surface" : "hover:bg-surface-secondary",
+                          ].join(" ")}
+                        >
+                          <button
+                            type="button"
+                            aria-current={isActive ? "page" : undefined}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left"
+                            onClick={() => onSelectProfile(profile.id)}
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-medium">
+                                {profile.name}
+                              </span>
+                              <span className="block text-xs text-muted">
+                                {profile.appRules.length}{" "}
+                                {profile.appRules.length === 1 ? "app" : "apps"}
+                              </span>
+                            </span>
+                            {profile.hotkey ? (
+                              <Chip size="sm" variant="secondary">
+                                <Chip.Label>{profile.hotkey}</Chip.Label>
+                              </Chip>
+                            ) : null}
+                          </button>
 
-                  {canDelete ? (
-                    <Tooltip delay={400}>
-                      <Button
-                        isIconOnly
-                        size="sm"
-                        variant="danger-soft"
-                        aria-label={`Delete ${profile.name}`}
-                        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                        onPress={() => onDeleteProfile(profile.id)}
-                      >
-                        <Trash2 size={14} />
-                      </Button>
-                      <Tooltip.Content showArrow>
-                        <Tooltip.Arrow />
-                        Delete layout
-                      </Tooltip.Content>
-                    </Tooltip>
-                  ) : null}
-                </div>
-              );
-            })}
+                          {canDelete ? (
+                            <Tooltip delay={400}>
+                              <Button
+                                isIconOnly
+                                size="sm"
+                                variant="danger-soft"
+                                aria-label={`Delete ${profile.name}`}
+                                className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+                                onPress={() => onDeleteProfile(profile.id)}
+                              >
+                                <Trash2 size={14} />
+                              </Button>
+                              <Tooltip.Content showArrow>
+                                <Tooltip.Arrow />
+                                Delete layout
+                              </Tooltip.Content>
+                            </Tooltip>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </section>
+                ),
+            )}
           </div>
         )}
       </ScrollShadow>
@@ -139,7 +165,10 @@ export function Sidebar({
         <div className="flex flex-col gap-1.5 px-1">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted">Displays</span>
           {runtime.displays.map((display) => (
-            <div key={display.identity.id} className="flex items-center justify-between gap-3 text-xs">
+            <div
+              key={display.identity.id}
+              className="flex items-center justify-between gap-3 text-xs"
+            >
               <span className="truncate text-foreground">{display.identity.name}</span>
               <span className="shrink-0 tabular-nums text-muted">
                 {display.nativeFrame.width} × {display.nativeFrame.height}

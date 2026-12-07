@@ -1,9 +1,17 @@
 import { Button, Card, Chip } from "@heroui/react";
-import { CheckCircle2, FolderSearch, MonitorCog, RotateCcw, ShieldCheck } from "lucide-react";
+import {
+  CheckCircle2,
+  FolderSearch,
+  MonitorCog,
+  MousePointerClick,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
 import type { RuntimeSnapshot } from "../types/layout";
 
 interface PermissionGateProps {
   runtime: RuntimeSnapshot;
+  onDragToGrant: () => void;
   onOpenSettings: () => void;
   onRevealCurrentApp: () => void;
   onRequestPermission: () => void;
@@ -12,12 +20,14 @@ interface PermissionGateProps {
 
 export function PermissionGate({
   runtime,
+  onDragToGrant,
   onOpenSettings,
   onRevealCurrentApp,
   onRequestPermission,
   onRefresh,
 }: PermissionGateProps) {
-  const appPath = runtime.appIdentity.bundlePath || runtime.appIdentity.executablePath;
+  const appPath =
+    runtime.appIdentity.bundlePath || runtime.appIdentity.executablePath;
 
   return (
     <main
@@ -31,9 +41,12 @@ export function PermissionGate({
               <MonitorCog size={20} />
             </span>
             <div className="flex flex-col gap-1">
-              <Card.Title className="text-xl">WorkNeat needs Accessibility access</Card.Title>
+              <Card.Title className="text-xl">
+                WorkNeat needs Accessibility access
+              </Card.Title>
               <Card.Description>
-                Window mirroring and layout restore stay locked until macOS confirms permission.
+                Window mirroring and layout restore stay locked until macOS
+                confirms permission.
               </Card.Description>
             </div>
           </div>
@@ -41,7 +54,12 @@ export function PermissionGate({
 
         <Card.Content className="flex flex-col gap-5">
           <div className="flex items-center justify-between gap-3 text-sm text-muted">
-            <Chip color={runtime.accessibility === "granted" ? "success" : "warning"} variant="soft">
+            <Chip
+              color={
+                runtime.accessibility === "granted" ? "success" : "warning"
+              }
+              variant="soft"
+            >
               <ShieldCheck size={14} />
               <Chip.Label>Accessibility {runtime.accessibility}</Chip.Label>
             </Chip>
@@ -51,13 +69,16 @@ export function PermissionGate({
           <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface-secondary p-4 text-sm">
             <div className="flex items-center gap-2.5">
               <CheckCircle2 size={16} className="shrink-0 text-accent" />
-              <span>Use Add Current App to add this exact WorkNeat app to Accessibility.</span>
+              <span>
+                Use Add Current App to add this exact WorkNeat app to
+                Accessibility.
+              </span>
             </div>
             <div className="flex items-center gap-2.5">
               <CheckCircle2 size={16} className="shrink-0 text-accent" />
               <span>
-                If an older WorkNeat is already listed, remove it or enable the current app path
-                below.
+                If an older WorkNeat is already listed, remove it or enable the
+                current app path below.
               </span>
             </div>
           </div>
@@ -66,11 +87,17 @@ export function PermissionGate({
             <span className="text-xs font-semibold uppercase tracking-wide text-muted">
               Current app
             </span>
-            <code className="break-all font-mono text-xs text-foreground">{appPath}</code>
+            <code className="break-all font-mono text-xs text-foreground">
+              {appPath}
+            </code>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <Button onPress={onRequestPermission}>
+            <Button onPress={onDragToGrant}>
+              <MousePointerClick size={16} />
+              Drag to grant
+            </Button>
+            <Button variant="secondary" onPress={onRequestPermission}>
               <ShieldCheck size={16} />
               Add Current App
             </Button>

@@ -11,7 +11,16 @@ import {
   Tabs,
   TextField,
 } from "@heroui/react";
-import { AppWindow, ChevronDown, ChevronUp, CopyPlus, GripVertical, Layers, RefreshCcw, Trash2 } from "lucide-react";
+import { SnapControls } from "./SnapControls";
+import {
+  AppWindow,
+  ChevronDown,
+  ChevronUp,
+  CopyPlus,
+  GripVertical,
+  RefreshCcw,
+  Trash2,
+} from "lucide-react";
 import type {
   AppRule,
   AppSource,
@@ -76,13 +85,15 @@ export function Inspector({
   const selectedPlacement =
     placements.find((placement) => placement.id === selectedPlacementId) ?? placements[0] ?? null;
   const selectedRule = selectedPlacement
-    ? profile.appRules.find((rule) => rule.id === selectedPlacement.appRuleId) ?? null
+    ? (profile.appRules.find((rule) => rule.id === selectedPlacement.appRuleId) ?? null)
     : null;
   const trackedAppKeys = new Set(
     profile.appRules.flatMap((rule) => [appKey(rule.bundleIdentifier), appKey(rule.appName)]),
   );
 
-  function findDropTarget(clientY: number): { ruleId: string; position: "before" | "after" } | null {
+  function findDropTarget(
+    clientY: number,
+  ): { ruleId: string; position: "before" | "after" } | null {
     const rows = Array.from(document.querySelectorAll<HTMLElement>("[data-rule-id]"));
     if (rows.length === 0) return null;
 
@@ -97,7 +108,8 @@ export function Inspector({
     }
 
     const firstRect = rows[0].getBoundingClientRect();
-    if (clientY < firstRect.top) return { ruleId: rows[0].dataset.ruleId ?? "", position: "before" };
+    if (clientY < firstRect.top)
+      return { ruleId: rows[0].dataset.ruleId ?? "", position: "before" };
     const lastRow = rows[rows.length - 1];
     return { ruleId: lastRow.dataset.ruleId ?? "", position: "after" };
   }
@@ -131,16 +143,16 @@ export function Inspector({
 
   return (
     <aside className="frost-panel flex min-h-0 flex-col border-l border-separator">
-      <Tabs defaultSelectedKey="apps" className="flex min-h-0 flex-1 flex-col">
+      <Tabs defaultSelectedKey="window" className="flex min-h-0 flex-1 flex-col">
         <div className="px-4 pt-4">
           <Tabs.ListContainer>
             <Tabs.List aria-label="Inspector">
-              <Tabs.Tab id="apps">
-                Apps
+              <Tabs.Tab id="window">
+                Arrange
                 <Tabs.Indicator />
               </Tabs.Tab>
-              <Tabs.Tab id="window">
-                Window
+              <Tabs.Tab id="apps">
+                Apps
                 <Tabs.Indicator />
               </Tabs.Tab>
             </Tabs.List>
@@ -191,7 +203,8 @@ export function Inspector({
                     <span className="flex min-w-0 flex-col">
                       <strong className="truncate text-sm font-medium">{rule.appName}</strong>
                       <span className="text-xs text-muted">
-                        {rule.placements.length} {rule.placements.length === 1 ? "window" : "windows"}
+                        {rule.placements.length}{" "}
+                        {rule.placements.length === 1 ? "window" : "windows"}
                       </span>
                     </span>
                   </button>
@@ -296,7 +309,9 @@ export function Inspector({
               return (
                 <section key={display.identity.id} className="flex flex-col gap-2">
                   <div className="flex items-center justify-between text-xs">
-                    <strong className="font-semibold text-foreground">{display.identity.name}</strong>
+                    <strong className="font-semibold text-foreground">
+                      {display.identity.name}
+                    </strong>
                     <span className="text-muted">{displaySources.length} apps</span>
                   </div>
 
@@ -314,7 +329,11 @@ export function Inspector({
                             {source.windowCount} {source.windowCount === 1 ? "window" : "windows"}
                           </span>
                         </span>
-                        <Button size="sm" variant="secondary" onPress={() => onAddAppSource(source)}>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => onAddAppSource(source)}
+                        >
                           Add
                         </Button>
                       </div>
@@ -326,18 +345,41 @@ export function Inspector({
           </div>
         </Tabs.Panel>
 
-        <Tabs.Panel id="window" className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
+        <Tabs.Panel
+          id="window"
+          className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4"
+        >
           {selectedPlacement && selectedRule ? (
             <>
-              <div className="flex items-center gap-2.5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
-                  <Layers size={17} />
-                </span>
-                <div className="flex min-w-0 flex-col">
-                  <strong className="truncate text-sm font-medium">{selectedRule.appName}</strong>
-                  <span className="text-xs text-muted">Window {selectedPlacement.orderIndex + 1}</span>
-                </div>
-              </div>
+              <Select
+                variant="secondary"
+                value={selectedPlacement.id}
+                onChange={(value) => {
+                  if (value) onSelectPlacement(String(value));
+                }}
+              >
+                <Label>Window</Label>
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    {profile.appRules.flatMap((rule) =>
+                      rule.placements.map((win) => {
+                        const label =
+                          rule.appName + " · " + (win.title || `Window ${win.orderIndex + 1}`);
+                        return (
+                          <ListBox.Item key={win.id} id={win.id} textValue={label}>
+                            <span className="truncate">{label}</span>
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        );
+                      }),
+                    )}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
 
               <Select
                 variant="secondary"
@@ -367,90 +409,106 @@ export function Inspector({
                 </Select.Popover>
               </Select>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                {metricKeys.map((key) => (
-                  <TextField
-                    key={key}
+              <SnapControls
+                frame={selectedPlacement.relativeFrame}
+                portrait={displays.some(
+                  (d) =>
+                    d.identity.id === selectedPlacement.displayId && d.frame.height > d.frame.width,
+                )}
+                onChange={(frame) => onUpdatePlacement(selectedPlacement.id, frame)}
+              />
+              <Separator />
+              <details>
+                <summary className="cursor-pointer text-sm font-medium">Size & stacking</summary>
+                <div className="mt-3 flex flex-col gap-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {metricKeys.map((key) => (
+                      <TextField
+                        key={key}
+                        variant="secondary"
+                        value={Math.round(selectedPlacement.relativeFrame[key] * 100).toString()}
+                        onChange={(value) => {
+                          const number = Number(value);
+                          if (Number.isNaN(number)) return;
+                          onUpdatePlacement(selectedPlacement.id, {
+                            ...selectedPlacement.relativeFrame,
+                            [key]: number / 100,
+                          });
+                        }}
+                      >
+                        <Label>{metricLabels[key]} %</Label>
+                        <Input inputMode="numeric" />
+                      </TextField>
+                    ))}
+                  </div>
+
+                  <Separator />
+
+                  <Select
                     variant="secondary"
-                    value={Math.round(selectedPlacement.relativeFrame[key] * 100).toString()}
+                    value={selectedRule.stackPolicy.mode}
                     onChange={(value) => {
-                      const number = Number(value);
-                      if (Number.isNaN(number)) return;
-                      onUpdatePlacement(selectedPlacement.id, {
-                        ...selectedPlacement.relativeFrame,
-                        [key]: number / 100,
+                      if (!value) return;
+                      onUpdateAppRule({
+                        ...selectedRule,
+                        stackPolicy: {
+                          ...selectedRule.stackPolicy,
+                          mode: String(value) as StackMode,
+                        },
                       });
                     }}
                   >
-                    <Label>{metricLabels[key]} %</Label>
-                    <Input inputMode="numeric" />
-                  </TextField>
-                ))}
-              </div>
+                    <Label>Stack</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {stackModes.map((mode) => (
+                          <ListBox.Item key={mode.id} id={mode.id} textValue={mode.label}>
+                            {mode.label}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
 
-              <Separator />
+                  <Slider
+                    minValue={0}
+                    maxValue={30}
+                    step={1}
+                    value={selectedRule.stackPolicy.offsetPercent}
+                    onChange={(value) =>
+                      onUpdateAppRule({
+                        ...selectedRule,
+                        stackPolicy: {
+                          ...selectedRule.stackPolicy,
+                          offsetPercent: Array.isArray(value) ? value[0] : value,
+                        },
+                      })
+                    }
+                  >
+                    <Label>Offset</Label>
+                    <Slider.Output />
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+                </div>
+              </details>
 
-              <Select
-                variant="secondary"
-                value={selectedRule.stackPolicy.mode}
-                onChange={(value) => {
-                  if (!value) return;
-                  onUpdateAppRule({
-                    ...selectedRule,
-                    stackPolicy: { ...selectedRule.stackPolicy, mode: String(value) as StackMode },
-                  });
-                }}
-              >
-                <Label>Stack</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {stackModes.map((mode) => (
-                      <ListBox.Item key={mode.id} id={mode.id} textValue={mode.label}>
-                        {mode.label}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-
-              <Slider
-                minValue={0}
-                maxValue={30}
-                step={1}
-                value={selectedRule.stackPolicy.offsetPercent}
-                onChange={(value) =>
-                  onUpdateAppRule({
-                    ...selectedRule,
-                    stackPolicy: {
-                      ...selectedRule.stackPolicy,
-                      offsetPercent: Array.isArray(value) ? value[0] : value,
-                    },
-                  })
-                }
-              >
-                <Label>Offset</Label>
-                <Slider.Output />
-                <Slider.Track>
-                  <Slider.Fill />
-                  <Slider.Thumb />
-                </Slider.Track>
-              </Slider>
-
-              <Button
-                variant="danger-soft"
-                onPress={() => onDeletePlacement(selectedPlacement.id)}
-              >
+              <Button variant="danger-soft" onPress={() => onDeletePlacement(selectedPlacement.id)}>
                 <Trash2 size={15} />
                 Remove window
               </Button>
             </>
           ) : (
-            <EmptyHint>No window selected.</EmptyHint>
+            <EmptyHint>
+              Open a window, then create a layout from your desktop or add it in Apps.
+            </EmptyHint>
           )}
         </Tabs.Panel>
       </Tabs>

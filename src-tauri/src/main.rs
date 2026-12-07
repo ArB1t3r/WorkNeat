@@ -586,6 +586,82 @@ fn find_app_bundle(path: PathBuf) -> Option<PathBuf> {
     None
 }
 
+/// PNG shown as the drag preview when the user drags WorkNeat into the
+/// Accessibility list. Embedded in the binary so it is always available — dev and
+/// bundle — at a real filesystem path, which `startDrag` requires.
+const DRAG_PREVIEW_ICON: &[u8] = include_bytes!("../icons/128x128@2x.png");
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccessibilityDragPayload {
+    bundle_path: String,
+    icon_path: String,
+}
+
+/// Materializes the embedded drag-preview PNG into the cache dir and returns its
+/// path. Rewritten on every call (cheap, idempotent) so a cleared cache heals.
+fn write_drag_preview_icon(app: &AppHandle) -> Result<String, String> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| format!("No cache directory available: {error}"))?;
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let path = dir.join("accessibility-drag-icon.png");
+    fs::write(&path, DRAG_PREVIEW_ICON).map_err(|error| error.to_string())?;
+    Ok(path_to_string(path))
+}
+
+/// Supplies the file to drag (the WorkNeat.app bundle) plus a preview icon for the
+/// drag-to-grant Accessibility overlay. Errors when not running from an installed
+/// bundle, since dragging the bare dev binary would never grant the real app.
+#[tauri::command]
+fn accessibility_drag_payload(app: AppHandle) -> Result<AccessibilityDragPayload, String> {
+    let identity = current_app_identity();
+    if identity.bundle_path.is_empty() {
+        return Err(
+            "Drag-to-grant only works from the installed WorkNeat.app — run the built app, not the dev binary."
+                .to_string(),
+        );
+    }
+
+    let icon_path = write_drag_preview_icon(&app)?;
+    Ok(AccessibilityDragPayload {
+        bundle_path: identity.bundle_path,
+        icon_path,
+    })
+}
+
+/// Shows or hides the always-on-top permission overlay. Driven from Rust so the
+/// main webview needs no cross-window capability, and so the overlay can be
+/// centered under the menu bar against the primary monitor's live geometry.
+#[tauri::command]
+fn set_permission_overlay(app: AppHandle, visible: bool) -> Result<(), String> {
+    let Some(overlay) = app.get_webview_window("permission-overlay") else {
+        return Err("Permission overlay window is unavailable.".to_string());
+    };
+
+    if !visible {
+        overlay.hide().map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+
+    // Center horizontally on the primary monitor, tucked just under the menu bar,
+    // so it hovers over the System Settings pane like the reference apps do.
+    if let Ok(Some(monitor)) = overlay.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let screen_width = monitor.size().width as f64 / scale;
+        let overlay_width = overlay
+            .outer_size()
+            .map(|size| size.width as f64 / scale)
+            .unwrap_or(600.0);
+        let x = ((screen_width - overlay_width) / 2.0).max(0.0);
+        let _ = overlay.set_position(tauri::LogicalPosition::new(x, 64.0));
+    }
+
+    overlay.show().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn path_to_string(path: PathBuf) -> String {
     path.to_string_lossy().to_string()
 }
@@ -1576,6 +1652,19 @@ fn set_ax_window_frame(window: AXUIElementRef, target: &TargetFrame) -> bool {
             return false;
         }
 
+        // macOS constrains AXPosition/AXSize so a window stays on-screen relative
+        // to its *current* display. Moving a window to another monitor in a single
+        // size-then-position pass makes the OS clamp the position back to the old
+        // display — the window lands at the right spot on the WRONG screen, and
+        // only a second apply corrects it. Bookend the resize with position writes:
+        //   1. position → nudge the window onto the target display first
+        //   2. size     → resize now that it's on the correct display
+        //   3. position → re-place exactly, no longer clamped by the old size
+        let _ = AXUIElementSetAttributeValue(
+            window,
+            position_attribute.as_concrete_TypeRef(),
+            position_value,
+        );
         let size_error =
             AXUIElementSetAttributeValue(window, size_attribute.as_concrete_TypeRef(), size_value);
         let position_error = AXUIElementSetAttributeValue(
@@ -1633,7 +1722,7 @@ fn build_apply_script(
             };
             let window_number = placement.order_index + 1;
             move_lines.push(format!(
-                "      if (count of windows) >= {window_number} then\n        try\n          set value of attribute \"AXMinimized\" of window {window_number} to false\n        end try\n        set size of window {window_number} to {{{width}, {height}}}\n        set position of window {window_number} to {{{x}, {y}}}\n      end if",
+                "      if (count of windows) >= {window_number} then\n        try\n          set value of attribute \"AXMinimized\" of window {window_number} to false\n        end try\n        set position of window {window_number} to {{{x}, {y}}}\n        set size of window {window_number} to {{{width}, {height}}}\n        set position of window {window_number} to {{{x}, {y}}}\n      end if",
                 window_number = window_number,
                 x = target.x.round() as i64,
                 y = target.y.round() as i64,
@@ -1865,6 +1954,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_drag::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -1953,6 +2043,8 @@ pub fn run() {
             request_accessibility_permission,
             reveal_current_app_in_finder,
             open_accessibility_settings,
+            accessibility_drag_payload,
+            set_permission_overlay,
             capture_current_layout,
             list_window_sources,
             apply_workspace_profile,

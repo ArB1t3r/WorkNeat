@@ -1,4 +1,3 @@
-import { starterProfile } from "./mockData";
 import { ensureUniqueProfileHotkeys } from "./hotkeys";
 import type { AppConfig, AppIconId, ThemeMode, WorkspaceProfile } from "../types/layout";
 
@@ -60,7 +59,7 @@ export function createAppConfig({
   return {
     version: 1,
     profiles: ensureUniqueProfileHotkeys(
-      (profiles.length > 0 ? profiles : [starterProfile]).map(normalizeProfile),
+      profiles.map(normalizeProfile),
     ),
     appIconId: iconIds.includes(appIconId) ? appIconId : DEFAULT_ICON_ID,
     hideDockWhenMinimized,
@@ -84,7 +83,7 @@ export function loadLocalConfig(): AppConfig {
     try {
       const parsed = JSON.parse(configRaw) as Partial<AppConfig>;
       return createAppConfig({
-        profiles: parsed.profiles ?? [starterProfile],
+        profiles: parsed.profiles ?? [],
         appIconId: parsed.appIconId,
         hideDockWhenMinimized: parsed.hideDockWhenMinimized,
         snapToGrid: parsed.snapToGrid,
@@ -96,12 +95,12 @@ export function loadLocalConfig(): AppConfig {
         icloudSync: parsed.icloudSync,
       });
     } catch {
-      return createAppConfig({ profiles: [starterProfile] });
+      return createAppConfig({ profiles: [] });
     }
   }
 
   const raw = window.localStorage.getItem(STORAGE_KEY);
-  if (!raw) return createAppConfig({ profiles: [starterProfile] });
+  if (!raw) return createAppConfig({ profiles: [] });
 
   try {
     const parsed = JSON.parse(raw) as WorkspaceProfile[];
@@ -109,9 +108,9 @@ export function loadLocalConfig(): AppConfig {
       ...profile,
       hotkeyBinding: profile.hotkeyBinding ?? profile.hotkey,
     }));
-    return createAppConfig({ profiles: migrated.length > 0 ? migrated : [starterProfile] });
+    return createAppConfig({ profiles: migrated });
   } catch {
-    return createAppConfig({ profiles: [starterProfile] });
+    return createAppConfig({ profiles: [] });
   }
 }
 

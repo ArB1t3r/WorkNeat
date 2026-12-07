@@ -61,10 +61,11 @@ Requires **macOS 14+** on Apple Silicon.
 
 ## How it works
 
-1. **Create a layout** in the sidebar and give it a name + hotkey.
-2. **Add apps** from the running‑apps list, or hit **Mirror** to capture their current windows.
-3. **Arrange** each window on the canvas (drag, resize, pick a display, set stacking).
-4. **Save**, then press the layout's **hotkey** anytime to apply it — windows are positioned by screen‑relative frames, so it adapts when your display arrangement changes.
+1. WorkNeat opens a saved layout for the connected displays. If none matches, it starts a draft with the visible windows. **New from desktop** captures another layout without replacing existing ones.
+2. Drag windows between displays. Snap to a side for half, a corner for a quarter, the top to maximize, or the bottom for thirds. Hold **Option** for free movement or press **Esc** to cancel.
+3. Use **Arrange** to select overlapping windows and choose a tile. **Apps** manages layers and launch behavior.
+4. Name the layout and **Save**. Each display combination can have multiple layouts with separate hotkeys. **Apply** moves the actual windows.
+
 
 ## Settings
 
@@ -158,10 +159,11 @@ WorkNeat needs **Accessibility** access to inspect and move other apps' windows,
 
 ## 使用方式
 
-1. 在侧栏 **新建布局**，起名并设快捷键。
-2. 从运行中的 App 列表 **添加 App**，或点 **Mirror** 捕获其当前窗口。
-3. 在画布上 **排布** 每个窗口（拖动、缩放、选显示器、设层叠）。
-4. **保存**，之后随时按布局的 **快捷键** 应用——窗口按屏幕相对位置还原，显示器组合变化时也能自适应。
+1. 启动时优先打开与当前显示器组合匹配的布局。没有匹配项时，自动读取可见窗口生成草稿。点 **New from desktop** 可从当前桌面再建一套布局。
+2. 直接跨屏拖动窗口。横屏左右边缘吸附半屏，四角吸附四分之一，顶部最大化，底部可选三分之一或三分之二。按住 **Option** 自由移动，按 **Esc** 取消拖动。
+3. 在 **Arrange** 中选择被遮挡的窗口，点击分区图标调整位置。在 **Apps** 中管理应用层级和启动方式。
+4. 命名后点 **Save**。每组显示器可保存多套布局，并分别设置快捷键。点 **Apply** 将布局应用到实际窗口。
+
 
 ## 设置
 

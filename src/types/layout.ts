@@ -115,6 +115,11 @@ export interface AppIdentity {
   executablePath: string;
 }
 
+export interface AccessibilityDragPayload {
+  bundlePath: string;
+  iconPath: string;
+}
+
 export interface WindowSource {
   id: string;
   title: string;

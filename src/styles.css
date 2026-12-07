@@ -4,7 +4,8 @@
 
 /* Use the native macOS system font for a first-party feel. */
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
 }
 
@@ -75,7 +76,8 @@ body {
   cursor: default;
 }
 
-.app-drag-region :where(button, input, a, [role="button"], [role="radio"], label) {
+.app-drag-region
+  :where(button, input, a, [role="button"], [role="radio"], label) {
   cursor: var(--cursor-interactive, pointer);
 }
 
@@ -137,35 +139,66 @@ body {
 .canvas-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+  justify-content: center;
+  gap: 8px;
   width: min(100%, 920px);
-  margin-bottom: 20px;
+  margin-bottom: 32px;
+  min-height: 36px;
   color: var(--muted);
   font-size: 12px;
 }
 
 .display-stage {
   position: relative;
-  min-width: 420px;
-  min-height: 260px;
+  outline: none;
+  touch-action: none;
+}
+
+.canvas-viewport {
+  display: grid;
+  place-items: center;
+  container-type: size;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.snap-preview {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklch, var(--accent) 24%, transparent);
+}
+
+.display-unit {
+  position: absolute;
 }
 
 .display-frame {
   position: absolute;
+  inset: 0 3px 3px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background:
-    radial-gradient(circle at top left, color-mix(in oklch, var(--accent) 16%, transparent), transparent 36%),
+    radial-gradient(
+      circle at top left,
+      color-mix(in oklch, var(--accent) 16%, transparent),
+      transparent 36%
+    ),
     color-mix(in oklch, var(--surface) 90%, transparent);
   box-shadow: var(--surface-shadow);
-  transition: border-color 160ms var(--ease-out-fluid), box-shadow 160ms var(--ease-out-fluid);
+  transition:
+    border-color 160ms var(--ease-out-fluid),
+    box-shadow 160ms var(--ease-out-fluid);
 }
 
 .display-frame.active {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent), var(--overlay-shadow);
+  box-shadow:
+    0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent),
+    var(--overlay-shadow);
 }
 
 /* A display the layout targets that isn't currently connected — still editable,
@@ -173,14 +206,13 @@ body {
 .display-frame.offline {
   border-style: dashed;
   border-color: color-mix(in oklch, var(--border) 70%, transparent);
-  background:
-    repeating-linear-gradient(
-      135deg,
-      color-mix(in oklch, var(--surface) 70%, transparent),
-      color-mix(in oklch, var(--surface) 70%, transparent) 12px,
-      color-mix(in oklch, var(--muted) 8%, transparent) 12px,
-      color-mix(in oklch, var(--muted) 8%, transparent) 24px
-    );
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--surface) 70%, transparent),
+    color-mix(in oklch, var(--surface) 70%, transparent) 12px,
+    color-mix(in oklch, var(--muted) 8%, transparent) 12px,
+    color-mix(in oklch, var(--muted) 8%, transparent) 24px
+  );
   opacity: 0.85;
 }
 
@@ -194,16 +226,23 @@ body {
   z-index: 1;
   pointer-events: none;
   background-image:
-    linear-gradient(90deg, color-mix(in oklch, var(--accent) 24%, transparent) 1px, transparent 1px),
-    linear-gradient(180deg, color-mix(in oklch, var(--accent) 24%, transparent) 1px, transparent 1px);
+    linear-gradient(
+      90deg,
+      color-mix(in oklch, var(--accent) 24%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklch, var(--accent) 24%, transparent) 1px,
+      transparent 1px
+    );
   background-size: calc(100% / 12) calc(100% / 12);
 }
 
 .display-label {
   position: absolute;
-  top: 10px;
-  left: 12px;
-  z-index: 2;
+  left: 5px;
+  right: 5px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -212,22 +251,30 @@ body {
   pointer-events: none;
 }
 
+.display-label strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .display-label span {
   color: var(--muted);
 }
 
 .window-block {
   position: absolute;
-  min-width: 104px;
-  min-height: 74px;
+  container-type: size;
+  touch-action: none;
   overflow: hidden;
   user-select: none;
   cursor: grab;
   border: 1px solid color-mix(in oklch, var(--accent) 24%, transparent);
   border-radius: var(--radius-lg);
-  background: color-mix(in oklch, var(--surface) 92%, transparent);
+  background: var(--surface);
   box-shadow: var(--surface-shadow);
-  transition: border-color 160ms var(--ease-out-fluid), box-shadow 160ms var(--ease-out-fluid),
+  transition:
+    border-color 160ms var(--ease-out-fluid),
+    box-shadow 160ms var(--ease-out-fluid),
     transform 160ms var(--ease-out-fluid);
 }
 
@@ -241,7 +288,9 @@ body {
 
 .window-block.selected {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent), var(--overlay-shadow);
+  box-shadow:
+    0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent),
+    var(--overlay-shadow);
 }
 
 .window-chrome {
@@ -251,7 +300,11 @@ body {
   align-items: center;
   padding: 0 10px;
   border-bottom: 1px solid var(--separator);
-  background: color-mix(in oklch, var(--surface-secondary, var(--surface)) 80%, transparent);
+  background: color-mix(
+    in oklch,
+    var(--surface-secondary, var(--surface)) 80%,
+    transparent
+  );
 }
 
 .window-chrome span {
@@ -285,7 +338,15 @@ body {
   color: var(--foreground);
 }
 
+@container (height < 88px) or (width < 100px) {
+  .window-chrome, .window-content span { display: none; }
+  .window-content { padding: 5px; }
+}
+
 .window-content strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
 }
 
@@ -310,7 +371,151 @@ body {
 }
 
 @media (max-width: 1180px) {
+  .app-shell { grid-template-columns: 220px minmax(0, 1fr); }
   .workspace-body {
-    grid-template-columns: minmax(380px, 1fr) minmax(300px, 330px);
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+/* ── Drag-to-grant permission overlay (transparent, always-on-top window) ──── */
+/* A dark HUD panel — matches the macOS notification look regardless of theme,
+   floating over the System Settings › Accessibility pane. */
+.permission-overlay {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: calc(100vh - 20px);
+  margin: 10px;
+  padding: 16px 18px;
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 22px;
+  background: color-mix(in oklch, #1c1c1e 86%, transparent);
+  backdrop-filter: saturate(160%) blur(30px);
+  box-shadow:
+    0 18px 50px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.permission-overlay__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.permission-overlay__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgba(235, 235, 245, 0.6);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.permission-overlay__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #30d158;
+  box-shadow: 0 0 8px rgba(48, 209, 88, 0.7);
+}
+
+.permission-overlay__close {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: rgba(235, 235, 245, 0.6);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.permission-overlay__close:hover {
+  color: #f5f5f7;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.permission-overlay__body {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+}
+
+.permission-overlay__grip {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  padding: 8px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: grab;
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease,
+    background 140ms ease;
+}
+
+.permission-overlay__grip:hover {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.35);
+}
+
+.permission-overlay__grip:active,
+.permission-overlay__grip[data-dragging="true"] {
+  cursor: grabbing;
+  transform: scale(0.94);
+}
+
+.permission-overlay__grip:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.permission-overlay__grip img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.permission-overlay__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.permission-overlay__text strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.permission-overlay__text span {
+  color: rgba(235, 235, 245, 0.6);
+  font-size: 13px;
+}
+
+.permission-overlay__arrow {
+  flex-shrink: 0;
+  color: #0a84ff;
+  animation: permission-overlay-nudge 1.4s ease-in-out infinite;
+}
+
+@keyframes permission-overlay-nudge {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(5px);
   }
 }
